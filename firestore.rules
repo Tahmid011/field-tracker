@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function member() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function active() {
+      return request.auth != null && member().active == true;
+    }
+    match /users/{uid} {
+      allow get: if active() && (request.auth.uid == uid ||
+        (member().role == 'admin' && resource.data.companyId == member().companyId));
+      allow list: if active() && member().role == 'admin' && resource.data.companyId == member().companyId;
+      // All membership changes go through the Admin SDK on trusted infrastructure.
+      allow write: if false;
+    }
+    match /attendance/{shiftId} {
+      allow read: if active() && resource.data.companyId == member().companyId &&
+        (member().role == 'admin' || (member().role == 'employee' && resource.data.employeeUid == request.auth.uid));
+      allow write: if false;
+    }
+    match /attendanceState/{uid} {
+      allow get: if active() && member().role == 'employee' && uid == request.auth.uid &&
+        (!exists(/databases/$(database)/documents/attendanceState/$(uid)) || resource.data.companyId == member().companyId);
+      allow list, write: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

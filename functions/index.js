@@ -1,0 +1,57 @@
+const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { randomBytes } = require('node:crypto');
+const { isAdmin, canManage } = require('./policy');
+const { validateEmployee, provisionEmployee } = require('./provisioning');
+const { recordAttendance } = require('./attendance');
+initializeApp();
+const db = getFirestore();
+const auth = getAuth();
+
+exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, request => recordAttendance({ auth, db, request }));
+
+exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  // Verify revocation/disabled status as well as the callable's token signature.
+  const caller = await auth.getUser(request.auth.uid);
+  if (caller.disabled || request.auth.token.auth_time * 1000 < Date.parse(caller.tokensValidAfterTime || '1970-01-01')) {
+    throw new HttpsError('unauthenticated', 'Sign in again.');
+  }
+  const adminRef = db.doc(`users/${request.auth.uid}`);
+  const admin = (await adminRef.get()).data();
+  if (!isAdmin(admin)) throw new HttpsError('permission-denied', 'Active administrator required.');
+  const data = request.data;
+  if (!data || !['create', 'update'].includes(data.action) || typeof data.displayName !== 'string' || !data.displayName.trim() || data.displayName.trim().length > 100) {
+    throw new HttpsError('invalid-argument', 'Valid action and name required.');
+  }
+  const allowed = data.action === 'create'
+    ? ['action', 'displayName', 'email', 'phoneNumber', 'employeeId', 'department', 'designation', 'password']
+    : ['action', 'displayName', 'uid', 'active'];
+  if (Object.keys(data).some(key => !allowed.includes(key))) throw new HttpsError('invalid-argument', 'Unexpected fields.');
+  const displayName = data.displayName.trim();
+  if (data.action === 'create') {
+    return provisionEmployee({ auth, db, adminRef, admin, input: validateEmployee(data), timestamp: () => FieldValue.serverTimestamp() });
+  }
+  if (typeof data.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.uid) || typeof data.active !== 'boolean') throw new HttpsError('invalid-argument', 'Valid employee and status required.');
+  const targetRef = db.doc(`users/${data.uid}`);
+  const operationId = randomBytes(16).toString('hex');
+  // Deny data access first. A failed Auth operation leaves the membership inactive.
+  await db.runTransaction(async transaction => {
+    const currentAdmin = (await transaction.get(adminRef)).data();
+    const employee = (await transaction.get(targetRef)).data();
+    if (!canManage(currentAdmin, employee)) throw new HttpsError('permission-denied', 'Employee is outside your authority.');
+    transaction.update(targetRef, { displayName, active: false, operationId, updatedAt: FieldValue.serverTimestamp() });
+  });
+  await auth.updateUser(data.uid, { displayName, disabled: !data.active });
+  if (!data.active) await auth.revokeRefreshTokens(data.uid);
+  if (data.active) await db.runTransaction(async transaction => {
+    const currentAdmin = (await transaction.get(adminRef)).data();
+    const employee = (await transaction.get(targetRef)).data();
+    if (!canManage(currentAdmin, employee)) throw new HttpsError('permission-denied', 'Access changed.');
+    if (employee.operationId !== operationId) throw new HttpsError('aborted', 'Another update superseded this operation. Refresh and retry.');
+    transaction.update(targetRef, { active: true, updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { uid: data.uid };
+});

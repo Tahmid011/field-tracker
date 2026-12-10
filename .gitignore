@@ -39,3 +39,47 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+.env
+.env.*
+!.env.example
+!.env.emulator.example
+!.env.production.example
+!.env.development.example
+functions/lib/
+
+# Local credentials and signing material
+serviceAccount*.json
+*service-account*.json
+*-firebase-adminsdk-*.json
+credentials*.json
+secrets*.json
+*.secrets
+*.keystore
+id_rsa*
+id_ed25519*
+.npmrc
+
+.npm-cache/
+.firebase-cache/
+.tmp/
+.firebase/
+firebase-export-*/
+firebase-export-metadata.json
+firestore_export/
+auth_export/
+storage_export/
+recovered-export/
+recovery-live/
+
+# Logs, temporary files and machine settings
+*.log
+*.tmp
+*.swp
+tmp/
+.vscode/
+.idea/
+.claude/settings.local.json
+.firebaserc.local
+local.properties
+Thumbs.db

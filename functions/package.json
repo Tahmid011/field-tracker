@@ -1,0 +1,17 @@
+{
+  "name": "fieldtrack-functions",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "scripts": {
+    "check": "node --check index.js",
+    "test": "node --test policy.test.js provisioning.test.js",
+    "seed:emulator": "node seed-emulator.js"
+  }
+}

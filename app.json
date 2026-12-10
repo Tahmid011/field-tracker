@@ -1,25 +1,27 @@
 {
   "expo": {
-    "name": "fieldtrack-app",
-    "slug": "fieldtrack-app",
+    "name": "FieldTrack",
+    "slug": "fieldtrack",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "ios": {
-      "supportsTablet": true
-    },
     "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false
+      "package": "com.example.fieldtrack"
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "FieldTrack needs GPS while you check in, check out, or submit store visits."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "FieldTrack uses the camera to take store visit photos.",
+          "photosPermission": "FieldTrack lets you select a store visit photo."
+        }
+      ]
+    ]
   }
 }
