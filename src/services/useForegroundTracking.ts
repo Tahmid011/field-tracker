@@ -2,6 +2,10 @@ import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { watchOpenShift } from './attendance';
+import {
+  requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
+  supportsBackgroundTracking,
+} from './backgroundTracking';
 import { liveUpdateIntervalMs, publishLiveLocation } from './liveTracking';
 import type { Profile } from '../types/account';
 
@@ -12,38 +16,123 @@ export function useForegroundTracking(profile: Profile) {
   const [shiftId, setShiftId] = useState<string | null>(null);
   const [shiftCurrent, setShiftCurrent] = useState(false);
   const [status, setStatus] = useState('Waiting for GPS');
+  const [backgroundAvailable, setBackgroundAvailable] = useState(false);
+  const [backgroundOn, setBackgroundOn] = useState(false);
+  const [backgroundBusy, setBackgroundBusy] = useState(false);
+  const [backgroundError, setBackgroundError] = useState('');
   const stopWatch = useRef<() => void>(() => {});
   const lastAttempt = useRef({ shiftId: '', time: 0 });
+  const backgroundRequest = useRef(0);
+  const shift = useRef<{ id: string | null; current: boolean }>({ id: null, current: false });
+  const sharingEnabled = useRef(false);
+  const enablingBackground = useRef(false);
+
+  function enable() {
+    sharingEnabled.current = true;
+    setEnabled(true);
+  }
 
   function stop() {
     stopWatch.current();
+    sharingEnabled.current = false;
+    backgroundRequest.current++;
+    setBackgroundOn(false);
     setEnabled(false);
+    setBackgroundError('');
+    if (role === 'employee') void stopBackgroundTracking().catch(() => {
+      setBackgroundError('Android could not stop the location service. Check app permissions.');
+    });
+  }
+
+  async function enableBackground() {
+    const activeShift = shift.current.id;
+    if (enablingBackground.current || !backgroundAvailable || !activeShift || !shift.current.current || !sharingEnabled.current) return;
+    const request = ++backgroundRequest.current;
+    const stillConsenting = () => backgroundRequest.current === request &&
+      sharingEnabled.current && shift.current.id === activeShift;
+    enablingBackground.current = true;
+    setBackgroundBusy(true);
+    setBackgroundError('');
+    try {
+      await requestBackgroundTrackingPermissions();
+      if (!stillConsenting()) return;
+      stopWatch.current();
+      const started = await startBackgroundTracking({ uid, companyId, shiftId: activeShift }, stillConsenting);
+      if (!stillConsenting()) return;
+      setBackgroundOn(started);
+      if (!started) setBackgroundError('Open FieldTrack and enable background sharing again.');
+    } catch (error) {
+      if (stillConsenting()) setBackgroundError(error instanceof Error ? error.message : 'Could not start background sharing.');
+    } finally {
+      enablingBackground.current = false;
+      setBackgroundBusy(false);
+    }
   }
 
   useEffect(() => {
     if (role !== 'employee') return;
-    let confirmedShift: string | null = null;
-    const unsubscribe = watchOpenShift(uid, (next, current) => {
-      if (!current || next !== confirmedShift) stopWatch.current();
-      if (current) {
-        if (confirmedShift && confirmedShift !== next) setEnabled(false);
-        confirmedShift = next;
-        setShiftId(next);
+    let mounted = true;
+    async function restore() {
+      const request = backgroundRequest.current;
+      const available = await supportsBackgroundTracking();
+      if (!mounted) return;
+      setBackgroundAvailable(available);
+      if (!available || enablingBackground.current || backgroundRequest.current !== request) return;
+      const session = await restoreBackgroundTracking(uid, companyId);
+      if (!mounted || backgroundRequest.current !== request) return;
+      if (session && shift.current.current && shift.current.id !== session.shiftId) {
+        await stopBackgroundTracking();
+        setBackgroundOn(false);
+      } else {
+        setBackgroundOn(!!session);
+        if (session) enable();
       }
+    }
+    const restoreOnOpen = () => { void restore().catch(() => {
+      if (mounted) setBackgroundError('Could not verify Android background sharing.');
+    }); };
+    const unsubscribe = watchOpenShift(uid, (next, current) => {
+      if (!current || next !== shift.current.id) stopWatch.current();
+      if (current) {
+        if (shift.current.id && shift.current.id !== next) stop();
+        setShiftId(next);
+        shift.current.id = next;
+      }
+      shift.current.current = current;
       setShiftCurrent(current);
+      if (current && !next) restoreOnOpen();
     }, () => {
-      stopWatch.current();
+      stop();
+      shift.current.current = false;
       setShiftCurrent(false);
     });
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') stopWatch.current();
       setForeground(state === 'active');
+      if (state === 'active') restoreOnOpen();
     });
-    return () => { unsubscribe(); subscription.remove(); };
+    restoreOnOpen();
+    return () => {
+      mounted = false;
+      backgroundRequest.current++;
+      unsubscribe();
+      subscription.remove();
+      stopWatch.current();
+    };
   }, [role, uid, companyId]);
 
   useEffect(() => {
-    if (role !== 'employee' || !enabled || !foreground || !shiftCurrent || !shiftId) return;
+    if (!backgroundOn || !foreground) return;
+    const timer = setInterval(() => {
+      void restoreBackgroundTracking(uid, companyId).then(session => {
+        if (!session) setBackgroundOn(false);
+      }).catch(() => setBackgroundError('Could not verify Android background sharing.'));
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [backgroundOn, foreground, uid, companyId]);
+
+  useEffect(() => {
+    if (role !== 'employee' || !enabled || !foreground || !shiftCurrent || !shiftId || backgroundOn || backgroundBusy) return;
     const activeShift = shiftId;
     let cancelled = false;
     let writing = false;
@@ -114,12 +203,16 @@ export function useForegroundTracking(profile: Profile) {
     }
     void start().catch(() => pause('GPS is unavailable. Check location settings, then turn sharing on again.'));
     return cancel;
-  }, [role, enabled, foreground, shiftCurrent, shiftId, uid, companyId]);
+  }, [role, enabled, foreground, shiftCurrent, shiftId, uid, companyId, backgroundOn, backgroundBusy]);
 
   const message = !enabled ? 'Live sharing off'
     : !shiftCurrent ? 'Waiting for shift confirmation'
     : !shiftId ? 'Live sharing will start after check-in'
+    : backgroundOn ? 'Android background sharing enabled'
     : !foreground ? 'Live sharing paused'
     : status;
-  return { message, enabled, enable: () => setEnabled(true), stop };
+  return {
+    message, enabled, enable, stop, backgroundOn, backgroundError, backgroundBusy, enableBackground,
+    canEnableBackground: backgroundAvailable && enabled && foreground && shiftCurrent && !!shiftId && !backgroundOn,
+  };
 }

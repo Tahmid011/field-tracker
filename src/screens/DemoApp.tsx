@@ -318,12 +318,22 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         </ScrollView>
       </View>
       <ScrollView style={styles.main} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {role === 'employee' && <Panel title="Foreground location">
+        {role === 'employee' && <Panel title="Location sharing">
           {!tracking.enabled && <Text style={styles.bodyText}>{tracking.message}</Text>}
           {(!tracking.enabled || tab === 'Attendance') &&
-            <Text style={styles.muted}>Company admins can see your latest location while FieldTrack is open during your shift.</Text>}
+            <Text style={styles.muted}>{tracking.backgroundOn
+              ? 'Company admins can see your latest location during this shift while Android background sharing is enabled.'
+              : 'Company admins can see your latest location while FieldTrack is open during your shift.'}</Text>}
           <ActionButton secondary label={tracking.enabled ? 'Stop live sharing' : 'Allow live sharing for this shift'}
             onPress={tracking.enabled ? tracking.stop : tracking.enable} />
+          {tracking.canEnableBackground && <ActionButton secondary disabled={tracking.backgroundBusy}
+            label="Allow background sharing for this shift"
+            onPress={() => Alert.alert(
+              'Share location in the background?',
+              'During this shift, FieldTrack can send your approximate location to company admins while the screen is off or another app is open. Android will show a persistent notification. In Android settings, select Allow all the time. You can stop sharing here or by checking out.',
+              [{ text: 'Cancel', style: 'cancel' }, { text: 'Continue to permissions', onPress: () => { void tracking.enableBackground(); } }],
+            )} />}
+          {!!tracking.backgroundError && <Text accessibilityRole="alert" style={styles.muted}>{tracking.backgroundError}</Text>}
         </Panel>}
         <Text style={styles.pageTitle}>{tab}</Text>
         {renderTabContent()}

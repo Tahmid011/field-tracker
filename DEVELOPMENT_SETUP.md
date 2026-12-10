@@ -149,6 +149,31 @@ Use the local emulator suite with the current Firestore rules and Functions sour
 
 Live sharing uses `watchPositionAsync` while the app is in the foreground. It overwrites one rounded point per employee. Checkout removes that point. After an interrupted shift, the admin screen hides the point at its 24-hour expiry. Physical deletion of expired points requires an active Firestore TTL policy and is asynchronous.
 
+## Pixel 7 Android background sharing
+
+Open the Pixel 7 virtual device from Android Studio. Install JDK 21 and point `JAVA_HOME` at it. Use Android Studio's SDK Manager to install Android SDK Platform 37, Build Tools 37.0.0, and NDK (Side by side) 27.1.12297006 if Gradle cannot install them. From the project root in PowerShell, set the development build to use the already-running FieldTrack Firebase emulators:
+
+```powershell
+npm.cmd ci
+$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent (Get-Command javac.exe).Source)
+$env:JAVA_TOOL_OPTIONS = '-Djava.net.preferIPv4Stack=true'
+$env:EXPO_PUBLIC_FIREBASE_MODE = 'emulator'
+$env:EXPO_PUBLIC_FIREBASE_PROJECT_ID = 'fieldtrack-mostafa'
+$env:EXPO_PUBLIC_FIREBASE_EMULATOR_HOST = '10.0.2.2'
+& "$env:ANDROID_HOME\platform-tools\adb.exe" devices
+npx.cmd expo run:android --device emulator-5554 --port 8082
+```
+
+Use the device ID printed by ADB if it differs. Use the existing public Firebase config in your local `.env`. Gradle may download Android dependencies on the first build. This builds and installs the app locally. To reopen an installed build with Metro only, use the same environment variables and run `npx.cmd expo start --dev-client --localhost --port 8082 --android`. Use Expo Go for foreground-only testing.
+
+1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
+2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.
+3. Temporarily take the Pixel offline. The last update should stop changing. Reconnect and send a fresh fix. Android may delay deliveries in Battery Saver or when the app is restricted.
+4. Return to the app and stop sharing, then confirm the notification is gone and the timestamp stops changing. You can also revoke the Android background location permission and reopen FieldTrack to verify the service stops. Check out and confirm the live location document disappears. After that, you can sign in as an admin on the same Pixel and open **Live Tracking**.
+
+Android can terminate the process, delay updates, or suspend GPS. A force-stop ends tracking. Reopen FieldTrack, verify the shift and notification, and enable sharing again if needed. Offline fixes are discarded. The task rechecks remote shift changes on the next location callback with a connection. For this local debug build, keep Metro reachable from the emulator.
+
 ## Tests
 
 ```powershell

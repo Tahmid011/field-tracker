@@ -12,7 +12,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "FieldTrack uses GPS for attendance, store visits, and live sharing you allow during an active shift."
+          "locationWhenInUsePermission": "FieldTrack uses GPS for attendance, store visits, and live sharing you allow during an active shift.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [
