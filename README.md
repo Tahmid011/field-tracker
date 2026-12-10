@@ -1,0 +1,53 @@
+# Phase 1: Firebase access controls
+
+See [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Console setup, first-admin provisioning, deployment, security rules and verification.
+
+Phase 2 adds Firebase-backed GPS attendance. See [Android attendance testing](DEVELOPMENT_SETUP.md#phase-2-attendance-on-android-studio).
+
+# FieldTrack — Android starter for Codex
+
+This project is a **learning/prototype starter**, not a complete company tracking system.
+
+## Run it
+
+For physical Android testing with the local Firebase emulators, follow the [Windows USB setup](DEVELOPMENT_SETUP.md#physical-android-phone-on-windows-usb) or the [Windows Wi-Fi setup](DEVELOPMENT_SETUP.md#physical-android-phone-on-windows-wi-fi).
+
+The parent folder contains `1-SETUP-WINDOWS.bat`, `2-START-APP.bat`, and `3-OPEN-VSCODE.bat`.
+Once setup has finished, from this folder run:
+
+```powershell
+npx expo start
+```
+
+Scan the QR code using **Expo Go** on an Android phone. Phone + computer should be on the same Wi-Fi. If needed, run `npx expo start --tunnel`.
+
+## What works
+
+- Firebase email/password login with persistent sessions and server-controlled admin/employee roles.
+- Foreground GPS permission and on-demand location reading.
+- Employee check-in and check-out with foreground GPS, trusted server times, and Firestore history. Admins can review attendance for their company by date and employee.
+- Store visit photo (camera or gallery), store name, GPS, saved in **memory only**.
+- Sample employee/admin home, notice board, chat room messages, admin group creation, admin mock overview — **all local only**.
+- Firebase login, employee management, and attendance can all run against the Local Emulator Suite.
+
+## Not yet implemented
+
+- Cloud visit photos, notices and messaging.
+- Live device/deployment verification for your Firebase project.
+- Persistence for demo visits, notices, and chat after app reload.
+- Real-time multi-employee map, background shift tracking, geofencing.
+- Real cross-device messages, calls, push notifications, production admin dashboard.
+
+## Codex workflow
+
+Read `AGENTS.md`, `PROJECT_PLAN.md`, and `CODEX_PROMPTS.md`. Ask Codex to implement **one phase at a time**. After each phase, run `npx tsc --noEmit` and `npx expo start`, then test on a physical Android phone. Review all edits before accepting them.
+
+## Privacy and safety
+
+Tracking must be visibly on during agreed shifts only, with clear permission, retention limits and appropriate legal review. Never silently track employees or self-assign admin permission. Firebase security rules should deny by default. Require authenticated authorization for each user's data.
+
+## Notes
+
+Expo Go supports this demo's foreground location and photo features. Background location and native call SDKs require a custom Expo development build. Android background tracking may be restricted when the app is killed or by power settings.
+
+Starter uses the latest Expo `blank-typescript` template downloaded during setup, so it does not ship a potentially outdated hard-coded Expo version.

@@ -1,41 +1,31 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+# Project instructions for Codex
 
-## Expo has changed — do not trust your training data
+You are editing FieldTrack, a React Native + Expo + TypeScript Android app for employees who visit stores and company admins who oversee field work.
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+Read `README.md`, `PROJECT_PLAN.md`, and `CODEX_PROMPTS.md` before starting feature work.
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+## Required engineering behavior
 
-## Commands
+1. Work in small verifiable phases. Explain touched files and test commands. Do not implement everything in a single unreviewable change.
+2. Keep the app working on Android. Use `npx expo install` for Expo-native dependencies, and ensure TypeScript checks pass via `npx tsc --noEmit`.
+3. Separate UI components/screens, type definitions, services, and configuration as features grow. Avoid adding dependencies without reason.
+4. The current admin/employee toggle is only a demonstration. Do not treat it as authentication. Replace it with server-verified roles before storing real company data.
+5. Use Firebase Authentication, Firestore, and Cloud Storage for the first backend. Never embed Firebase service-account private keys in the app. Set deny-by-default Firestore/Storage security rules and test authorization, including attempts to access other employees' data.
+6. Location tracking must be explicit and shift-based: start/check-in, clearly visible tracking state, stop/check-out, permission awareness, limited retention, minimized precision/cadence where feasible. Never implement secret, permanent, or unauthorized background monitoring.
+7. Start with foreground location using Expo Go. For actual background updates follow official Expo development-build requirements, Android foreground-service notification requirements, and battery restrictions. Do not claim Expo Go can perform background tracking.
+8. Calling requires a third-party SDK and a development build, and should be implemented only after messaging is working. Do not fake working calls.
+9. Before committing generated code, review functionality, security rules, build and permission checks, and explain remaining limitations.
+10. Never store passwords or credentials in source control. Use `.env` only for public client configuration; server secrets must live in a protected server environment.
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+## MVP goals
 
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
+- Employees securely sign in and see their attendance and visit history.
+- Employee attendance records use server time and approved foreground GPS.
+- Employees take store photos and submit store name / GPS / timestamps to secured storage.
+- Admin can see company-authorized employees' attendance and store reports.
+- Admin can post notices, create groups; authenticated employees can send individual/group messages.
+- Live map during active, consented shift and calls are later milestones, with suitable security, performance and consent review.
 
-Run lint and typecheck before declaring any task done.
+## Do not claim demo data is real
 
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
-
-## Rules
-
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+Mock roles, notices, groups, messages, employee list, and temporary attendance/visits in App.tsx are explicitly local demo data. Update every related label when those are replaced with working cloud features.
