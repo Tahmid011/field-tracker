@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { before, after, test } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where } from 'firebase/firestore';
 import { ref, uploadBytes, getBytes } from 'firebase/storage';
 let env;
 before(async () => {
@@ -56,6 +56,44 @@ test('admins require a company-scoped query', async () => {
   await assertFails(getDoc(doc(db('adminA'), 'users', 'employeeB')));
   await assertFails(getDocs(collection(db('adminA'), 'users')));
   await assertFails(getDocs(query(collection(db('adminA'), 'users'), where('companyId', '==', 'b'))));
+});
+test('live location requires a current own shift and is visible only to same-company admins', async () => {
+  const employee = db('employeeA');
+  const path = 'liveLocations/employeeA';
+  const point = {
+    companyId: 'a', shiftId: 'openShift',
+    latitude: 23.811, longitude: 90.412, accuracy: 80,
+    updatedAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 86400000),
+  };
+  const state = 'attendanceState/employeeA';
+  await assertFails(setDoc(doc(employee, path), point));
+  await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), state), {
+    companyId: 'a', employeeUid: 'employeeA', shiftId: 'openShift',
+  }));
+  for (const uid of [null, 'adminA', 'employeeB', 'coworker']) {
+    await assertFails(setDoc(doc(db(uid), path), point));
+  }
+  for (const change of [
+    { companyId: 'b' }, { shiftId: 'oldShift' }, { latitude: 91 }, { accuracy: -1 },
+    { updatedAt: Timestamp.fromMillis(0) }, { expiresAt: Timestamp.fromMillis(0) }, { employeeName: 'Forged' },
+  ]) await assertFails(setDoc(doc(employee, path), { ...point, ...change }));
+  await assertSucceeds(runTransaction(employee, async transaction => {
+    transaction.set(doc(employee, path), point);
+  }, { maxAttempts: 1 }));
+  await assertFails(setDoc(doc(employee, path), point)); // Server-enforced cadence.
+  await assertFails(deleteDoc(doc(employee, path)));
+  await assertSucceeds(getDoc(doc(db('adminA'), path)));
+  for (const uid of [null, 'employeeA', 'adminB', 'disabledAdmin']) await assertFails(getDoc(doc(db(uid), path)));
+  const companyLocations = (uid, company) => query(collection(db(uid), 'liveLocations'), where('companyId', '==', company));
+  await assertSucceeds(getDocs(companyLocations('adminA', 'a')));
+  await assertFails(getDocs(companyLocations('adminA', 'b')));
+  await assertFails(getDocs(collection(db('adminA'), 'liveLocations')));
+  await env.withSecurityRulesDisabled(async context => {
+    const server = context.firestore();
+    await deleteDoc(doc(server, state));
+    await deleteDoc(doc(server, path));
+  });
+  await assertFails(setDoc(doc(employee, path), point));
 });
 test('unauthenticated, unprovisioned and disabled users have no data access', async () => {
   for (const uid of [null, 'stranger', 'disabled', 'disabledAdmin']) {

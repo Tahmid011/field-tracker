@@ -105,7 +105,10 @@ test('attendance validates scope, writes server times and prevents concurrent or
   const checkout = { action: 'check-out', location, shiftId };
   assert.equal((await attendance('worker', { ...checkout, shiftId: 'stale' })).error.status, 'FAILED_PRECONDITION');
   await db.doc('users/worker').update({ displayName: 'Renamed Worker', employeeId: 'EMP-003', department: 'Operations', designation: 'Lead' });
+  const latestLocation = db.doc('liveLocations/worker');
+  await latestLocation.set({ companyId: 'a', shiftId });
   assert.equal((await attendance('worker', checkout)).result.shiftId, shiftId);
+  assert.equal((await latestLocation.get()).exists, false);
   const closed = (await shiftRef.get()).data();
   for (const field of ['employeeId', 'employeeName', 'department', 'designation']) assert.equal(closed[field], opened[field]);
   assert.equal(closed.workedSeconds, Math.floor((closed.checkOutAt.toMillis() - closed.checkInAt.toMillis()) / 1000));

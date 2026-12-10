@@ -65,6 +65,7 @@ async function recordAttendance({ auth, db, request }) {
       const workedSeconds = Math.max(0, Math.floor((now.toMillis() - record.checkInAt.toMillis()) / 1000));
       transaction.update(shiftRef, { checkOutAt: now, workedSeconds });
       transaction.delete(stateRef);
+      transaction.delete(db.collection('liveLocations').doc(uid));
     }
     transaction.create(db.collection('attendanceLocations').doc(`${shiftRef.id}_${data.action}`), {
       employeeUid: uid, companyId, shiftId: shiftRef.id, action: data.action, ...location,

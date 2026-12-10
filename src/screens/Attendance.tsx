@@ -34,7 +34,7 @@ function useShifts(profile: Profile, day: string, refresh: number) {
   return { shifts, current: confirmedDay === day, error };
 }
 
-export function EmployeeAttendance({ profile }: { profile: Profile }) {
+export function EmployeeAttendance({ profile, onCheckout }: { profile: Profile; onCheckout: () => void }) {
   const [day, setDay] = useState(attendanceDay);
   const [refresh, setRefresh] = useState(0);
   const { shifts, current, error } = useShifts(profile, '', refresh);
@@ -79,6 +79,7 @@ export function EmployeeAttendance({ profile }: { profile: Profile }) {
       if (AppState.currentState !== 'active') { setMessage('Return to FieldTrack and try again.'); return; }
       setBusy('Saving attendance…');
       await submitAttendance(action, location, openShift);
+      if (action === 'check-out') onCheckout();
       if (visible.current) setMessage(action === 'check-in' ? 'Check-in saved.' : 'Check-out saved.');
     } catch (failure) {
       if (visible.current) setMessage(attendanceError(failure));

@@ -17,7 +17,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { Profile } from '../types/account';
 import EmployeeManagement from './EmployeeManagement';
 import { CompanyAttendance, EmployeeAttendance } from './Attendance';
-type Tab = 'Home' | 'Attendance' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
+import LiveTracking from './LiveTracking';
+import { useForegroundTracking } from '../services/useForegroundTracking';
+type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
 type Visit = { id: number; store: string; time: string; location: string; imageUri: string };
 type Notice = { id: number; title: string; createdAt: string };
 type Room = { id: string; name: string; kind: 'direct' | 'group' };
@@ -60,6 +62,7 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 
 export default function DemoApp({ profile, logout }: { profile: Profile; logout: () => void }) {
   const role = profile.role;
+  const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
   const [storeName, setStoreName] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -151,7 +154,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   }
 
   const tabs: Tab[] = role === 'admin'
-    ? ['Home', 'Attendance', 'Visits', 'Notices', 'Chat', 'Admin']
+    ? ['Home', 'Attendance', 'Live Tracking', 'Visits', 'Notices', 'Chat', 'Admin']
     : ['Home', 'Attendance', 'Visits', 'Notices', 'Chat'];
   const selectedRoom = rooms.find(room => room.id === roomId);
   const roomMessages = messages.filter(message => message.roomId === roomId);
@@ -182,7 +185,11 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     }
 
     if (tab === 'Attendance') {
-      return role === 'admin' ? <CompanyAttendance profile={profile} /> : <EmployeeAttendance profile={profile} />;
+      return role === 'admin' ? <CompanyAttendance profile={profile} /> : <EmployeeAttendance profile={profile} onCheckout={tracking.stop} />;
+    }
+
+    if (tab === 'Live Tracking' && role === 'admin') {
+      return <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
     }
 
     if (tab === 'Visits') {
@@ -276,7 +283,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
           <Text style={styles.bodyText}>Employee overview</Text>
           <Text style={styles.muted}>These are placeholder employees, not real tracked people.</Text>
           {['Amina — Sample field representative', 'Rafi — Sample sales representative', 'Nabil — Sample supervisor'].map(person => (
-            <View style={styles.listItem} key={person}><Text style={styles.listTitle}>{person}</Text><Text style={styles.muted}>Live location: Not connected</Text></View>
+            <View style={styles.listItem} key={person}><Text style={styles.listTitle}>{person}</Text></View>
           ))}
         </Panel>
         <Panel title="Local demo activity">
@@ -296,8 +303,10 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <Text style={styles.headerCaption}>Company field team management</Text>
         <View style={styles.roleRow}>
           <Text style={styles.demoTag}>VISITS, NOTICES &amp; CHAT: DEMO</Text>
-          <Pressable onPress={logout} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
+          <Pressable onPress={() => { tracking.stop(); logout(); }} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
         </View>
+        {role === 'employee' && tracking.enabled &&
+          <Text accessibilityLiveRegion="polite" style={styles.headerCaption}>{tracking.message}</Text>}
       </View>
       <View style={styles.tabBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBarContent}>
@@ -309,6 +318,13 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         </ScrollView>
       </View>
       <ScrollView style={styles.main} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {role === 'employee' && <Panel title="Foreground location">
+          {!tracking.enabled && <Text style={styles.bodyText}>{tracking.message}</Text>}
+          {(!tracking.enabled || tab === 'Attendance') &&
+            <Text style={styles.muted}>Company admins can see your latest location while FieldTrack is open during your shift.</Text>}
+          <ActionButton secondary label={tracking.enabled ? 'Stop live sharing' : 'Allow live sharing for this shift'}
+            onPress={tracking.enabled ? tracking.stop : tracking.enable} />
+        </Panel>}
         <Text style={styles.pageTitle}>{tab}</Text>
         {renderTabContent()}
         <Text style={styles.footer}>FieldTrack · Firebase login and attendance · Foreground GPS</Text>

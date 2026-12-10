@@ -138,6 +138,17 @@ Run `npx.cmd tsc --noEmit` and `npm.cmd --prefix functions test` from PowerShell
 
 Before a production rollout, apply the Firestore rules and indexes in the target project, verify that the attendance history index and the `attendanceLocations.expiresAt` TTL policy are active, and smoke-test company isolation with separate staging accounts. The TTL policy schedules each GPS document for deletion 30 days after capture. Attendance timestamps and durations use a separate collection. Local testing writes the expiry field and does not verify production TTL deletion. [Firestore TTL behavior](https://firebase.google.com/docs/firestore/ttl)
 
+## Pixel 7 foreground live tracking
+
+Use the local emulator suite with the current Firestore rules and Functions source. Open Android Studio's Pixel 7 virtual device and run `start-expo-emulator.bat android-studio` from PowerShell. Allow Expo Go local-network access if Android prompts for it.
+
+1. Sign in as a test employee. Tap **Allow live sharing for this shift**, then **Check in** on Attendance and grant location permission. In the emulator's extended controls, select **Location** and send a GPS fix.
+2. Keep the employee app open and sign in as a same-company admin on a second device or app session connected to the same emulators. Open **Live Tracking** and check the employee name, ID, rounded coordinates, and update time. Send another fix after about 35 seconds to verify the update.
+3. Background the employee app or tap **Stop live sharing**. Updates stop and the last point becomes **Stale** after two minutes. Return to the app to resume an opted-in shift, or use the sharing button again after stopping it. Turn off Android location services to verify the employee sees a settings message.
+4. Check out and confirm the live point disappears. For another active shift, sign out and verify that its last update time stops changing.
+
+Live sharing uses `watchPositionAsync` while the app is in the foreground. It overwrites one rounded point per employee. Checkout removes that point. After an interrupted shift, the admin screen hides the point at its 24-hour expiry. Physical deletion of expired points requires an active Firestore TTL policy and is asynchronous.
+
 ## Tests
 
 ```powershell

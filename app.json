@@ -12,7 +12,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "FieldTrack needs GPS while you check in, check out, or submit store visits."
+          "locationWhenInUsePermission": "FieldTrack uses GPS for attendance, store visits, and live sharing you allow during an active shift."
         }
       ],
       [

@@ -11,6 +11,7 @@
     }
   ],
   "fieldOverrides": [
-    { "collectionGroup": "attendanceLocations", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+    { "collectionGroup": "attendanceLocations", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "liveLocations", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
   ]
 }
