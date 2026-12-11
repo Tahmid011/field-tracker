@@ -10,6 +10,8 @@ This project is a **learning/prototype starter**, not a complete company trackin
 
 ## Run it
 
+For the Android Studio Pixel 7 emulator, run `./START-FIELDTRACK.bat` to start local Firebase and Expo. Run `./STOP-FIELDTRACK.bat` before shutting down Windows to verify and save a backup. See the [Windows development workflow](DEVELOPMENT_SETUP.md#windows-daily-workflow).
+
 For physical Android testing with the local Firebase emulators, follow the [Windows USB setup](DEVELOPMENT_SETUP.md#physical-android-phone-on-windows-usb) or the [Windows Wi-Fi setup](DEVELOPMENT_SETUP.md#physical-android-phone-on-windows-wi-fi).
 
 The parent folder contains `1-SETUP-WINDOWS.bat`, `2-START-APP.bat`, and `3-OPEN-VSCODE.bat`.

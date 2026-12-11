@@ -1,16 +1,17 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { randomBytes } = require('node:crypto');
 const { isAdmin, canManage } = require('./policy');
-const { validateEmployee, provisionEmployee } = require('./provisioning');
-const { recordAttendance } = require('./attendance');
 initializeApp();
-const db = getFirestore();
 const auth = getAuth();
 
-exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, request => recordAttendance({ auth, db, request }));
+// Load Firestore and the handlers on invocation so callable discovery can finish on a cold start.
+exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
+  const { getFirestore } = require('firebase-admin/firestore');
+  const { recordAttendance } = require('./attendance');
+  return recordAttendance({ auth, db: getFirestore(), request });
+});
 
 exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
@@ -19,6 +20,8 @@ exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, asy
   if (caller.disabled || request.auth.token.auth_time * 1000 < Date.parse(caller.tokensValidAfterTime || '1970-01-01')) {
     throw new HttpsError('unauthenticated', 'Sign in again.');
   }
+  const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+  const db = getFirestore();
   const adminRef = db.doc(`users/${request.auth.uid}`);
   const admin = (await adminRef.get()).data();
   if (!isAdmin(admin)) throw new HttpsError('permission-denied', 'Active administrator required.');
@@ -32,6 +35,7 @@ exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, asy
   if (Object.keys(data).some(key => !allowed.includes(key))) throw new HttpsError('invalid-argument', 'Unexpected fields.');
   const displayName = data.displayName.trim();
   if (data.action === 'create') {
+    const { validateEmployee, provisionEmployee } = require('./provisioning');
     return provisionEmployee({ auth, db, adminRef, admin, input: validateEmployee(data), timestamp: () => FieldValue.serverTimestamp() });
   }
   if (typeof data.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.uid) || typeof data.active !== 'boolean') throw new HttpsError('invalid-argument', 'Valid employee and status required.');

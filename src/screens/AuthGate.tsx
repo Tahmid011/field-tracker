@@ -7,10 +7,17 @@ import { emulatorHost, firebase, firebaseMode, firebaseStartup, firebaseStartupE
 import { Profile } from '../types/account';
 
 function connectionMessage(service: 'Auth' | 'Firestore', port: number) {
+  if (isEmulator && emulatorHost === '10.0.2.2') {
+    return `Unable to reach Firebase ${service} at ${emulatorHost}:${port}. Run START-FIELDTRACK.bat on Windows and check the app's Local Network permission on the Android emulator.`;
+  }
   return isEmulator
     ? `Unable to verify Firebase ${service} at ${emulatorHost}:${port}. Check that the emulators are running and ${firebaseMode === 'usb' ? `ADB reverse forwards TCP port ${port} on your phone` : 'your phone can reach Windows over Wi-Fi'}.`
     : `Unable to verify Firebase ${service}. Check your internet connection and try again.`;
 }
+
+const invalidLocalSession = new Set([
+  'auth/invalid-refresh-token', 'auth/invalid-user-token', 'auth/user-token-expired', 'auth/user-disabled', 'auth/user-not-found',
+]);
 
 export default function AuthGate({ children }: { children: (profile: Profile, logout: () => void) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -70,12 +77,27 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
           : connectionMessage('Firestore', 8080));
       });
     });
+    let disposed = false;
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void client.auth.currentUser?.getIdToken(true).catch(() => {
-        setProfile(null); setMessage('Session verification failed. Sign out and try again.');
+      const current = client.auth.currentUser;
+      if (state !== 'active' || !current) return;
+      void current.getIdToken(true).catch(async error => {
+        if (disposed || (client.auth.currentUser && client.auth.currentUser !== current)) return;
+        setProfile(null);
+        if (isEmulator && error instanceof FirebaseError && invalidLocalSession.has(error.code)) {
+          try {
+            if (client.auth.currentUser === current) await signOut(client.auth);
+            if (!disposed && !client.auth.currentUser) setMessage('Your saved local session expired. Sign in again with your existing account.');
+          } catch {
+            if (!disposed) setMessage('The saved local session expired. Select Sign out and sign in again.');
+          }
+          return;
+        }
+        setMessage('Session verification failed. Sign out and try again.');
       });
     });
     return () => {
+      disposed = true;
       clearTimeout(verificationTimeout);
       unsubscribeAuth();
       unsubscribeProfile();

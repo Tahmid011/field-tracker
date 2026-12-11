@@ -11,17 +11,41 @@ The client has no Admin SDK, service-account key, or role-granting capability. T
 
 ## One-time setup on Windows
 
-Install Node 22, Java 21+, and the Firebase CLI if needed:
+Install Node 22 LTS, Java 21+, Android SDK Platform-Tools, and the Android Emulator. From `fieldtrack-app`, install the versions pinned by the lockfiles if dependencies are missing.
 
 ```powershell
-npm install
-npm --prefix functions install
-npm install -g firebase-tools
+npm.cmd ci
+npm.cmd --prefix functions ci
 ```
 
 Keep your existing `.env` with the production public Firebase values. Copy `.env.emulator.example` only as a reference; do not commit `.env`. Emulator mode is selected by the start script, so production values remain available for normal Expo runs.
 
-## Start local Firebase
+## Windows daily workflow
+
+```powershell
+.\START-FIELDTRACK.bat
+.\STOP-FIELDTRACK.bat
+```
+
+Start uses Expo Go on the Pixel 7 emulator. Run `.\START-FIELDTRACK.bat dev-client` to use an already installed FieldTrack development build for background GPS. Boot Pixel 7 in Android Studio Device Manager if it is offline. On Android versions that expose a Local Network permission, allow it in Settings for Expo Go or FieldTrack. The startup script checks the permission when it is declared by the installed app.
+
+Firebase binds to Windows ports `9099`, `8080`, `5001`, and `9199`. Pixel 7 reaches them through `10.0.2.2`. Each managed Firebase process has private temporary Storage files. The launcher verifies both callables by sending requests without credentials and expecting `UNAUTHENTICATED`. Metro uses a free port from `8081` through `8091`. Startup and shutdown identify managed processes through their private local control pipes. A healthy suite is reused and unrelated listeners are reported by port and PID. Logs are in `.firebase/dev`.
+
+Pause app writes and active GPS sharing before running Stop, and wait for backup verification before closing Windows. Stop closes the managed Metro process, exports Firebase to a fresh timestamped directory under `.firebase/backups`, and shuts Firebase down after verifying the files. If export fails, Firebase stays running and all earlier backups remain available. A fresh start restores the latest verified backup, with `.firebase/recovered-export` among the supported recovery locations. If no usable backup exists, startup halts instead of opening an empty database. A forced Windows shutdown can lose writes since the last verified backup.
+
+For the first migration from an existing manually started suite, run Stop and wait for the verified backup path. Press Ctrl+C once in the original Firebase and Expo terminals when prompted, wait for them to exit, then run Start. If the terminals are unavailable, you can do a normal Windows restart after the verified backup is saved and then run Start.
+
+Additional local commands:
+
+```powershell
+node scripts/fieldtrack-dev.cjs backup
+node scripts/fieldtrack-dev.cjs verify-backup '.firebase/backups/<timestamp-directory>'
+node scripts/fieldtrack-dev.cjs reset-admin
+```
+
+The reset command prompts for an existing local admin email and hides password input. It checks the active Firestore admin profile and updates the same Auth UID. Sign in again after a reset. Keep backups private because Firebase Auth exports contain password hashes and account records.
+
+## Start Firebase without Metro
 
 Open a terminal in the repository and run:
 
@@ -29,9 +53,9 @@ Open a terminal in the repository and run:
 .\start-emulators.bat
 ```
 
-The emulator terminal prints the Emulator UI URL. The services use Auth `9099`, Firestore `8080`, Functions `5001`, and Storage `9199`. Use `fieldtrack-mostafa` for both the emulator suite and the app so they share the same local project.
+Open the Emulator UI at `http://127.0.0.1:4000` when available. Use `fieldtrack-mostafa` for both the emulator suite and the app so they share the same local project. This command accepts an explicit verified backup path for manual recovery during a fresh start.
 
-In a second terminal, seed local accounts:
+The seed script is for creating test accounts in an intentionally empty, separate setup. For daily use, sign in with the accounts from the restored backup.
 
 ```powershell
 .\seed-emulator.bat
@@ -54,7 +78,7 @@ In a third terminal, start Expo in emulator mode:
 
 The app connects Auth, Firestore, Functions, and Storage to the local host. `Admin → Employee management → Add Employee` calls the local `manageEmployee` function, creates an emulator Auth user, writes `users/{uid}`, and updates the local employee listener. The admin session is not replaced. The script selects `emulator`; you can set `EXPO_PUBLIC_FIREBASE_MODE=development` for the same local behavior when integrating with another development launch command.
 
-To stop, press Ctrl+C in the Firebase terminal and wait for the export to finish. The launcher saves local data under `.firebase/emulator-data` and imports it on the next start. You can also pass the path of a verified recovery export to `start-emulators.bat` as its first argument.
+To stop Firebase, run `.\STOP-FIELDTRACK.bat` and wait for the verified backup path. If you started Expo separately for a physical device, stop it from its own terminal too.
 
 If Firebase CLI reports a Windows rename error while exporting, check the `firebase-export-*` directory named in the error. If it contains `firebase-export-metadata.json` and the service directories listed in that metadata, copy it into `.firebase` and pass the copied path to the launcher.
 
@@ -107,14 +131,14 @@ Run the ADB reverse commands again after reconnecting if the mappings are missin
 
    The emulator listeners accept IPv4 connections on all interfaces so both the phone and local seed script can connect. Keep Windows Firewall enabled and check for existing broader inbound allow rules. Avoid Public-profile exceptions, router port forwarding and public tunnels for these ports. Remove the exception when finished with `Remove-NetFirewallRule -DisplayName 'FieldTrack Firebase LAN'`.
 
-4. Stop prior Expo and Firebase sessions with **Ctrl+C** in their terminals. Run `.\start-emulators.bat` in terminal 1 and wait for all four emulators and the `manageEmployee` function to start. Run `.\seed-emulator.bat` in terminal 2 for a fresh local dataset and save the printed local login privately.
+4. Run `.\start-emulators.bat` to start or reuse all four Firebase emulators. Sign in with the existing local account from the verified backup.
 5. In terminal 3 run `.\start-expo-emulator.bat`. It detects the Windows `Wi-Fi` IPv4 address. If the adapter has a different name, set `$env:FIELDTRACK_EMULATOR_HOST = '192.168.0.150'` first, substituting your current address. The launcher sets emulator mode and runs `npx expo start --go --tunnel --clear`.
 6. Scan the new QR code from Expo Go. Check the sign-in screen for the emulator mode and expected Wi-Fi IP. Sign in as the local admin, open **Employee management**, and add a test employee. Sign out and sign in with the new employee's temporary password.
 7. Storage listens on port 9199 for emulator testing. Verify reachability in the phone browser with `http://192.168.0.150:9199/`. Any HTTP response shows the connection reached the listener. A timeout indicates a connectivity problem. Repeat with ports 9099, 8080 and 5001 if needed.
 
 Expo tunnels the Metro development server. Firebase requests travel directly over Wi-Fi. If Expo Go stays on its own loader, check the Expo terminal for an Android bundle request or error. On Windows, check Metro at `http://127.0.0.1:8081/status` or use the port printed by Expo. If Metro works locally but never sees the phone request, troubleshoot the Expo tunnel and Expo Go connection. If the FieldTrack sign-in screen opens, its diagnostics identify the Firebase host and any Auth or Firestore verification failures.
 
-Boot the Pixel 7 virtual device in Android Studio. With Expo stopped, run `.\start-emulators.bat` in terminal 1 and wait for `Loaded functions definitions from source: manageEmployee` and the emulator readiness table. In terminal 2 run `.\start-expo-emulator.bat android-studio`. It opens Expo Go through local Metro and sends all four Firebase services to `10.0.2.2`. Sign in with the existing local admin account. Run the seed script only for a fresh local dataset.
+Boot the Pixel 7 virtual device in Android Studio and run `.\START-FIELDTRACK.bat`. Wait for Firebase readiness and Metro, then sign in with the existing local admin account in Expo Go.
 
 From Windows, you can check callable registration without modifying accounts:
 
@@ -126,7 +150,7 @@ HTTP 401 with `UNAUTHENTICATED` confirms the callable is registered. HTTP 404 me
 
 ## Phase 2 attendance on Android Studio
 
-1. Start Firebase with `.\start-emulators.bat` and wait for `manageEmployee` and `recordAttendance` to load. Use a verified export as the first argument if you are restoring local accounts. Start the Pixel 7 app with `.\start-expo-emulator.bat android-studio` in a second terminal.
+1. Run `.\START-FIELDTRACK.bat` and wait for both callables and Metro to become ready on Pixel 7.
 2. Sign in with an existing local **employee**. Open **Attendance**. In the virtual device, open **Extended controls → Location → Single points**, select a point, and click **Set location**. [Android Emulator location controls](https://developer.android.com/studio/run/emulator-extended-controls)
 3. Tap **Check in**, grant location while using the app, and confirm the shift opens. Relaunch the app and confirm the shift persists. Tap **Check out** and confirm the completed shift shows its times and worked duration. Check-in stays disabled for that attendance day.
 4. Sign in as a local **admin**. Open **Attendance**, apply the check-in date as `YYYY-MM-DD`, and filter using the employee's name, email, or employee ID. Employees without a shift show **No check-in recorded**. Verify that the **Admin** tab still lists employees and offers **Add Employee**.
