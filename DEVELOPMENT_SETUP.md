@@ -201,6 +201,14 @@ Use the device ID printed by ADB if it differs. Use the existing public Firebase
 
 Run `npx.cmd tsc --noEmit` and `npm.cmd run test:visits` for automated checks. The visit suite uses an isolated demo project, separate emulator ports, and its own Storage scratch directory.
 
+## Phase 5 notices on Pixel 7
+
+1. Open the updated app against the local Firebase emulators. As an admin, open **Notices**, enter a title and message, choose a priority, and tap **Save draft**.
+2. Open the draft's details and tap **Publish notice**. Sign in as an employee from the same company. Verify the Notices tab shows an unread count, then open the notice and check its message, priority and publication time. Tap **Mark as read** and confirm the count drops and stays cleared after reload.
+3. As an admin, edit and save the published text. Confirm the employee sees the update. Archive the notice and confirm it disappears from the employee board. To watch the updates live, keep an employee session open on a second emulator or device.
+
+Run `npm.cmd run test:notices` to check the rules and real-time lifecycle in an isolated Firestore emulator.
+
 1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
 2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.
 3. Temporarily take the Pixel offline. The last update should stop changing. Reconnect and send a fresh fix. Android may delay deliveries in Battery Saver or when the app is restricted.

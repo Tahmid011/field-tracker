@@ -6,6 +6,8 @@ Phase 2 adds Firebase-backed GPS attendance. See [Android attendance testing](DE
 
 Phase 4 adds employee store visits and company visit history. See [Pixel 7 store visit testing](DEVELOPMENT_SETUP.md#phase-4-store-visits-on-pixel-7).
 
+Phase 5 adds company notices and unread counts. See [Pixel 7 notice testing](DEVELOPMENT_SETUP.md#phase-5-notices-on-pixel-7).
+
 # FieldTrack — Android starter for Codex
 
 This project is a **learning/prototype starter**, not a complete company tracking system.
@@ -31,14 +33,15 @@ Scan the QR code using **Expo Go** on an Android phone. Phone + computer should 
 - Foreground GPS permission and on-demand location reading.
 - Employee check-in and check-out with foreground GPS, trusted server times, and Firestore history. Admins can review attendance for their company by date and employee.
 - Employees can submit store visits with GPS and up to four photos during an active shift. Company admins can filter and review visit records and photos.
-- Sample employee/admin home, notice board, chat room messages, admin group creation, admin mock overview — **all local only**.
+- Admins can draft, publish, edit and archive company notices. Employees see published notices and track what they have read.
+- Sample employee/admin home, chat room messages, admin group creation, and admin mock overview — **all local only**.
 - Firebase login, employee management, and attendance can all run against the Local Emulator Suite.
 
 ## Not yet implemented
 
-- Cloud notices and messaging.
+- Cloud messaging.
 - Live device/deployment verification for your Firebase project.
-- Persistence for demo notices and chat after app reload.
+- Persistence for demo chat after app reload.
 - Real-time multi-employee map, background shift tracking, geofencing.
 - Real cross-device messages, calls, push notifications, production admin dashboard.
 

@@ -28,7 +28,8 @@
     "typecheck": "tsc --noEmit",
     "test:rules": "firebase emulators:exec --project demo-fieldtrack --only firestore,storage \"node --test tests/firestore.test.mjs\"",
     "test:accounts": "firebase emulators:exec --project demo-fieldtrack --only auth,firestore,functions \"node --test tests/accounts.test.mjs\"",
-    "test:visits": "node scripts/test-visits.cjs"
+    "test:visits": "node scripts/test-visits.cjs",
+    "test:notices": "firebase emulators:exec --config firebase.visits-test.json --project demo-fieldtrack-notices --only firestore \"node --test tests/notices.test.mjs\""
   },
   "private": true,
   "overrides": {

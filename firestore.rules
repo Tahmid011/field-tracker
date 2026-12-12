@@ -7,6 +7,48 @@ service cloud.firestore {
     function active() {
       return request.auth != null && member().active == true;
     }
+    function companyRole(companyId, role) {
+      return active() && member().companyId == companyId && member().role == role;
+    }
+    match /companies/{companyId}/notices/{noticeId} {
+      function validContent(notice) {
+        return notice.title is string && notice.title.size() <= 120 && notice.title.matches('(?s).*\\S.*') &&
+          notice.message is string && notice.message.size() <= 4000 && notice.message.matches('(?s).*\\S.*') &&
+          notice.priority in ['normal', 'important', 'urgent'];
+      }
+      function validUpdate() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let changed = after.diff(before).affectedKeys();
+        return after.updatedAt == request.time && (
+          (before.status in ['draft', 'published'] &&
+            changed.hasOnly(['title', 'message', 'priority', 'updatedAt']) && validContent(after)) ||
+          (before.status == 'draft' && after.status == 'published' && after.publishedAt == request.time &&
+            changed.hasOnly(['status', 'publishedAt', 'updatedAt'])) ||
+          (before.status in ['draft', 'published'] && after.status == 'archived' && after.archivedAt == request.time &&
+            changed.hasOnly(['status', 'archivedAt', 'updatedAt']))
+        );
+      }
+      allow read: if companyRole(companyId, 'admin') ||
+        (companyRole(companyId, 'employee') && resource.data.status == 'published');
+      allow create: if companyRole(companyId, 'admin') &&
+        request.resource.data.keys().hasOnly(['title', 'message', 'priority', 'status', 'authorUid', 'createdAt', 'updatedAt']) &&
+        request.resource.data.authorUid == request.auth.uid && request.resource.data.status == 'draft' &&
+        request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time &&
+        validContent(request.resource.data);
+      allow update: if companyRole(companyId, 'admin') && validUpdate();
+      allow delete: if false;
+    }
+    match /companies/{companyId}/noticeReaders/{uid}/reads/{noticeId} {
+      function ownsReceipt() {
+        return companyRole(companyId, 'employee') && request.auth.uid == uid;
+      }
+      allow read: if ownsReceipt();
+      allow create: if ownsReceipt() &&
+        request.resource.data.keys().hasOnly(['readAt']) && request.resource.data.readAt == request.time &&
+        get(/databases/$(database)/documents/companies/$(companyId)/notices/$(noticeId)).data.status == 'published';
+      allow update, delete: if false;
+    }
     match /users/{uid} {
       allow get: if active() && (request.auth.uid == uid ||
         (member().role == 'admin' && resource.data.companyId == member().companyId));

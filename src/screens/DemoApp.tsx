@@ -16,16 +16,13 @@ import EmployeeManagement from './EmployeeManagement';
 import { CompanyAttendance, EmployeeAttendance } from './Attendance';
 import LiveTracking from './LiveTracking';
 import StoreVisits from './StoreVisits';
+import Notices from './Notices';
+import { useNotices } from '../services/notices';
 import { useForegroundTracking } from '../services/useForegroundTracking';
 type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
-type Notice = { id: number; title: string; createdAt: string };
 type Room = { id: string; name: string; kind: 'direct' | 'group' };
 type ChatMessage = { id: number; roomId: string; from: string; text: string; time: string };
 
-const starterNotices: Notice[] = [
-  { id: 1, title: 'Welcome to the FieldTrack demo.', createdAt: 'Sample notice' },
-  { id: 2, title: 'Store visits should include a photo and GPS location.', createdAt: 'Sample notice' },
-];
 const starterRooms: Room[] = [
   { id: 'team', name: 'Field Sales Team', kind: 'group' },
   { id: 'direct', name: 'Office Support (demo)', kind: 'direct' },
@@ -61,8 +58,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const role = profile.role;
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
-  const [notices, setNotices] = useState<Notice[]>(starterNotices);
-  const [noticeText, setNoticeText] = useState('');
+  const noticeFeed = useNotices(profile, tab === 'Notices');
   const [rooms, setRooms] = useState<Room[]>(starterRooms);
   const [roomId, setRoomId] = useState('team');
   const [groupName, setGroupName] = useState('');
@@ -73,12 +69,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
 
   const now = () => new Date().toLocaleString();
   const currentPerson = profile.displayName;
-
-  function postNotice() {
-    if (role !== 'admin' || !noticeText.trim()) return;
-    setNotices(previous => [{ id: Date.now(), title: noticeText.trim(), createdAt: now() }, ...previous]);
-    setNoticeText('');
-  }
 
   function createGroup() {
     if (role !== 'admin' || !groupName.trim()) return;
@@ -106,10 +96,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <>
           <Panel title="Today's overview">
             <Text style={styles.bodyText}>Hello, {currentPerson}.</Text>
-            <Text style={styles.muted}>Notices and chat are local demos.</Text>
-            <View style={styles.statRow}>
-              <View style={styles.stat}><Text style={styles.statNumber}>{notices.length}</Text><Text style={styles.statLabel}>Notices</Text></View>
-            </View>
+            <Text style={styles.muted}>Chat uses demo data.</Text>
           </Panel>
           <Panel title="Quick actions">
             <ActionButton label={role === 'admin' ? 'View company attendance' : 'Open my attendance'} onPress={() => setTab('Attendance')} />
@@ -133,26 +120,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
 
     if (tab === 'Visits') return null;
 
-    if (tab === 'Notices') {
-      return (
-        <>
-          {role === 'admin' && (
-            <Panel title="Post a notice (demo admin)">
-              <TextInput value={noticeText} onChangeText={setNoticeText} placeholder="Write an announcement" placeholderTextColor="#8b98a8" style={[styles.input, styles.multiline]} multiline />
-              <ActionButton label="Publish demo notice" onPress={postNotice} />
-            </Panel>
-          )}
-          <Panel title="Company notices">
-            {notices.map(notice => (
-              <View key={notice.id} style={styles.listItem}>
-                <Text style={styles.listTitle}>{notice.title}</Text>
-                <Text style={styles.muted}>{notice.createdAt}</Text>
-              </View>
-            ))}
-          </Panel>
-        </>
-      );
-    }
+    if (tab === 'Notices') return <Notices profile={profile} feed={noticeFeed} />;
 
     if (tab === 'Chat') {
       return (
@@ -201,10 +169,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
             <View style={styles.listItem} key={person}><Text style={styles.listTitle}>{person}</Text></View>
           ))}
         </Panel>
-        <Panel title="Local demo activity">
-          <Text style={styles.bodyText}>Notices: {notices.length}</Text>
-          <Text style={styles.muted}>Notices in this panel use local demo data.</Text>
-        </Panel>
       </>
     );
   }
@@ -216,7 +180,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <Text style={styles.brand}>FIELDTRACK</Text>
         <Text style={styles.headerCaption}>Company field team management</Text>
         <View style={styles.roleRow}>
-          <Text style={styles.demoTag}>NOTICES &amp; CHAT: DEMO</Text>
+          <Text style={styles.demoTag}>CHAT: DEMO</Text>
           <Pressable onPress={() => { tracking.stop(); logout(); }} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
         </View>
         {role === 'employee' && tracking.enabled &&
@@ -226,7 +190,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBarContent}>
           {tabs.map(item => (
             <Pressable key={item} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.activeTab]}>
-              <Text style={[styles.tabText, tab === item && styles.activeTabText]}>{item}</Text>
+              <Text style={[styles.tabText, tab === item && styles.activeTabText]}>{item === 'Notices' && noticeFeed.unread ? `Notices (${noticeFeed.unread})` : item}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -280,10 +244,6 @@ const styles = StyleSheet.create({
   panelTitle: { color: '#0e1932', fontSize: 17, fontWeight: '800', marginBottom: 12 },
   bodyText: { color: '#27364b', fontSize: 14, lineHeight: 22, marginBottom: 8 },
   muted: { color: '#75849a', fontSize: 12, lineHeight: 19, marginBottom: 8 },
-  statRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
-  stat: { flex: 1, alignItems: 'center', backgroundColor: '#f4f7fc', marginHorizontal: 3, paddingVertical: 13, borderRadius: 10 },
-  statNumber: { color: '#0e1932', fontSize: 22, fontWeight: '900' },
-  statLabel: { color: '#77869d', fontSize: 11, marginTop: 3 },
   button: { backgroundColor: '#2463de', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 13, alignItems: 'center', marginTop: 9 },
   buttonSecondary: { backgroundColor: '#ecf3ff', borderWidth: 1, borderColor: '#ccdffb' },
   buttonDisabled: { opacity: 0.5 },
@@ -293,7 +253,6 @@ const styles = StyleSheet.create({
   listItem: { borderTopWidth: 1, borderTopColor: '#e9eef5', paddingVertical: 12 },
   listTitle: { fontSize: 14, fontWeight: '700', color: '#22324b', marginBottom: 4 },
   input: { borderWidth: 1, borderColor: '#d5dfec', color: '#1b2b41', borderRadius: 10, backgroundColor: '#fbfdff', padding: 12, marginVertical: 8, minHeight: 46 },
-  multiline: { minHeight: 90, textAlignVertical: 'top' },
   roomTabs: { paddingVertical: 8 },
   roomChip: { borderWidth: 1, borderColor: '#d7e0ed', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 20, marginRight: 7, backgroundColor: '#f5f8fc' },
   roomChipSelected: { backgroundColor: '#1f5bd1', borderColor: '#1f5bd1' },
