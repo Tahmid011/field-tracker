@@ -10,6 +10,100 @@ service cloud.firestore {
     function companyRole(companyId, role) {
       return active() && member().companyId == companyId && member().role == role;
     }
+    function chatCompanyMember(companyId) {
+      return active() && member().companyId == companyId && member().role in ['employee', 'admin'];
+    }
+    match /companies/{companyId}/privateChats/{roomId} {
+      allow read: if companyRole(companyId, 'employee') && request.auth.uid in resource.data.participants;
+      allow write: if false;
+      match /messages/{messageId} {
+        allow read: if companyRole(companyId, 'employee') && request.auth.uid in
+          get(/databases/$(database)/documents/companies/$(companyId)/privateChats/$(roomId)).data.participants;
+        allow write: if false;
+      }
+    }
+    match /companies/{companyId}/chatGroups/{roomId} {
+      function companyAdmin() {
+        return companyRole(companyId, 'admin');
+      }
+      function groupAdmin(group) {
+        return companyRole(companyId, 'employee') && group.roles.get(request.auth.uid, '') == 'groupAdmin';
+      }
+      function participant(group) {
+        return chatCompanyMember(companyId) && request.auth.uid in group.memberUids;
+      }
+      function validSettings(group) {
+        return group.name is string && group.name.size() <= 80 && group.name.matches('(?s).*\\S.*') &&
+          group.description is string && group.description.size() <= 500;
+      }
+      function validRoster(group) {
+        return group.roles is map && group.memberUids is list && group.memberUids.size() <= 40 &&
+          group.memberUids.size() == group.roles.size() && group.memberUids.toSet() == group.roles.keys().toSet() &&
+          group.roles.get(group.ownerUid, '') == 'companyAdmin';
+      }
+      function activeEmployee(uid) {
+        let target = get(/databases/$(database)/documents/users/$(uid)).data;
+        return target.active == true && target.companyId == companyId && target.role == 'employee';
+      }
+      function canChangeMember(before, after, uid) {
+        let previous = before.roles.get(uid, '');
+        let next = after.roles.get(uid, '');
+        return
+          (companyAdmin() && uid == request.auth.uid && previous == '' && next == 'companyAdmin') ||
+          ((companyAdmin() || groupAdmin(before)) &&
+            ((previous == '' && next == 'member' && activeEmployee(uid)) || (previous == 'member' && next == ''))) ||
+          (companyAdmin() && ((previous == 'member' && next == 'groupAdmin' && activeEmployee(uid)) ||
+            (previous == 'groupAdmin' && next == 'member')));
+      }
+      function validUpdate(before, after) {
+        let changed = after.diff(before).affectedKeys();
+        let target = after.memberChangeUid;
+        return before.archivedAt == null && after.updatedAt == request.time && (
+          ((companyAdmin() || groupAdmin(before)) && validSettings(after) &&
+            changed.hasOnly(['name', 'description', 'updatedAt'])) ||
+          (companyAdmin() && after.archivedAt == request.time && changed.hasOnly(['archivedAt', 'updatedAt'])) ||
+          (target is string && target.matches('[^/]{1,128}') &&
+            changed.hasOnly(['roles', 'memberUids', 'memberChangeUid', 'updatedAt']) && validRoster(after) &&
+            after.roles.diff(before.roles).affectedKeys() == [target].toSet() &&
+            canChangeMember(before, after, target))
+        );
+      }
+      allow read: if companyAdmin() || participant(resource.data);
+      allow create: if companyAdmin() && roomId.matches('[A-Za-z0-9]{20}') &&
+        request.resource.data.keys().hasOnly(['name', 'description', 'roles', 'memberUids', 'ownerUid',
+          'memberChangeUid', 'createdAt', 'updatedAt', 'archivedAt']) &&
+        validSettings(request.resource.data) && validRoster(request.resource.data) &&
+        request.resource.data.ownerUid == request.auth.uid && request.resource.data.memberUids.size() == 1 &&
+        request.resource.data.memberChangeUid == null && request.resource.data.archivedAt == null &&
+        request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+      allow update: if chatCompanyMember(companyId) && validUpdate(resource.data, request.resource.data);
+      allow delete: if false;
+      match /messages/{messageId} {
+        function currentGroup() {
+          return get(/databases/$(database)/documents/companies/$(companyId)/chatGroups/$(roomId)).data;
+        }
+        function canModerate(group) {
+          return participant(group) && group.archivedAt == null && (companyAdmin() || groupAdmin(group));
+        }
+        allow read: if participant(currentGroup());
+        allow update: if canModerate(currentGroup()) && resource.data.removedAt == null &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'removedAt']) &&
+          request.resource.data.text == '' && request.resource.data.removedAt == request.time;
+        allow create, delete: if false;
+      }
+    }
+    match /companies/{companyId}/chatReaders/{uid}/rooms/{roomKey} {
+      function ownChatReceipt() {
+        return chatCompanyMember(companyId) && request.auth.uid == uid;
+      }
+      allow read: if ownChatReceipt();
+      allow update: if ownChatReceipt() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readThrough']) &&
+        request.resource.data.readThrough is int &&
+        request.resource.data.readThrough >= resource.data.get('readThrough', 0) &&
+        request.resource.data.readThrough <= resource.data.received;
+      allow create, delete: if false;
+    }
     match /companies/{companyId}/notices/{noticeId} {
       function validContent(notice) {
         return notice.title is string && notice.title.size() <= 120 && notice.title.matches('(?s).*\\S.*') &&

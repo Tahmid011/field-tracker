@@ -24,6 +24,16 @@ exports.storeVisit = onCall({ region: 'us-central1', maxInstances: 10, timeoutSe
   return storeVisit({ auth, db: getFirestore(), storage: getStorage(), request });
 });
 
+exports.chat = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
+  if (process.env.FUNCTIONS_EMULATOR === 'true' &&
+      (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST)) {
+    throw new HttpsError('unavailable', 'Start the local Auth and Firestore emulators for chat.');
+  }
+  const { getFirestore } = require('firebase-admin/firestore');
+  const { chat } = require('./chat');
+  return chat({ auth, db: getFirestore(), request });
+});
+
 exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   // Verify revocation/disabled status as well as the callable's token signature.

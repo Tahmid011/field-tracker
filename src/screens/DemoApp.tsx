@@ -7,7 +7,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
@@ -17,16 +16,10 @@ import { CompanyAttendance, EmployeeAttendance } from './Attendance';
 import LiveTracking from './LiveTracking';
 import StoreVisits from './StoreVisits';
 import Notices from './Notices';
+import Chat from './Chat';
 import { useNotices } from '../services/notices';
 import { useForegroundTracking } from '../services/useForegroundTracking';
 type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
-type Room = { id: string; name: string; kind: 'direct' | 'group' };
-type ChatMessage = { id: number; roomId: string; from: string; text: string; time: string };
-
-const starterRooms: Room[] = [
-  { id: 'team', name: 'Field Sales Team', kind: 'group' },
-  { id: 'direct', name: 'Office Support (demo)', kind: 'direct' },
-];
 
 function ActionButton({ label, onPress, secondary = false, disabled = false }: {
   label: string;
@@ -59,44 +52,17 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
   const noticeFeed = useNotices(profile, tab === 'Notices');
-  const [rooms, setRooms] = useState<Room[]>(starterRooms);
-  const [roomId, setRoomId] = useState('team');
-  const [groupName, setGroupName] = useState('');
-  const [messageText, setMessageText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: 1, roomId: 'team', from: 'Demo Admin', text: 'Welcome to the field team group.', time: 'Sample message' },
-  ]);
-
-  const now = () => new Date().toLocaleString();
   const currentPerson = profile.displayName;
-
-  function createGroup() {
-    if (role !== 'admin' || !groupName.trim()) return;
-    const room: Room = { id: `group-${Date.now()}`, name: groupName.trim(), kind: 'group' };
-    setRooms(previous => [...previous, room]);
-    setRoomId(room.id);
-    setGroupName('');
-  }
-
-  function sendMessage() {
-    if (!messageText.trim()) return;
-    setMessages(previous => [...previous, { id: Date.now(), roomId, from: currentPerson, text: messageText.trim(), time: now() }]);
-    setMessageText('');
-  }
 
   const tabs: Tab[] = role === 'admin'
     ? ['Home', 'Attendance', 'Live Tracking', 'Visits', 'Notices', 'Chat', 'Admin']
     : ['Home', 'Attendance', 'Visits', 'Notices', 'Chat'];
-  const selectedRoom = rooms.find(room => room.id === roomId);
-  const roomMessages = messages.filter(message => message.roomId === roomId);
-
   function renderTabContent() {
     if (tab === 'Home') {
       return (
         <>
           <Panel title="Today's overview">
             <Text style={styles.bodyText}>Hello, {currentPerson}.</Text>
-            <Text style={styles.muted}>Chat uses demo data.</Text>
           </Panel>
           <Panel title="Quick actions">
             <ActionButton label={role === 'admin' ? 'View company attendance' : 'Open my attendance'} onPress={() => setTab('Attendance')} />
@@ -104,7 +70,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
             <ActionButton label="Open messages" secondary onPress={() => setTab('Chat')} />
           </Panel>
           <Panel title="Coming in the next phases">
-            <Text style={styles.bodyText}>Private/group messaging, push notices and voice/video calls.</Text>
+            <Text style={styles.bodyText}>Push notifications and voice/video calls.</Text>
           </Panel>
         </>
       );
@@ -118,43 +84,9 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       return <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
     }
 
-    if (tab === 'Visits') return null;
+    if (tab === 'Visits' || tab === 'Chat') return null;
 
     if (tab === 'Notices') return <Notices profile={profile} feed={noticeFeed} />;
-
-    if (tab === 'Chat') {
-      return (
-        <>
-          {role === 'admin' && (
-            <Panel title="Create a group (demo admin)">
-              <TextInput value={groupName} onChangeText={setGroupName} placeholder="New group name" placeholderTextColor="#8b98a8" style={styles.input} />
-              <ActionButton label="Create demo group" onPress={createGroup} />
-            </Panel>
-          )}
-          <Panel title="Conversations">
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roomTabs}>
-              {rooms.map(room => (
-                <Pressable key={room.id} onPress={() => setRoomId(room.id)} style={[styles.roomChip, roomId === room.id && styles.roomChipSelected]}>
-                  <Text style={[styles.roomChipText, roomId === room.id && styles.roomChipTextSelected]}>{room.kind === 'group' ? '# ' : '@ '}{room.name}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Text style={styles.detail}>Open: {selectedRoom?.name ?? 'Conversation'}</Text>
-            {roomMessages.length === 0 && <Text style={styles.muted}>No messages yet in this demo conversation.</Text>}
-            {roomMessages.map(message => (
-              <View key={message.id} style={styles.messageBubble}>
-                <Text style={styles.messageSender}>{message.from}</Text>
-                <Text style={styles.bodyText}>{message.text}</Text>
-                <Text style={styles.muted}>{message.time}</Text>
-              </View>
-            ))}
-            <TextInput value={messageText} onChangeText={setMessageText} placeholder="Type a demo message" placeholderTextColor="#8b98a8" style={styles.input} />
-            <ActionButton label="Send demo message" onPress={sendMessage} />
-            <Text style={styles.muted}>These messages are not sent to other devices. Firebase integration comes later.</Text>
-          </Panel>
-        </>
-      );
-    }
 
     return (
       <>
@@ -180,7 +112,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <Text style={styles.brand}>FIELDTRACK</Text>
         <Text style={styles.headerCaption}>Company field team management</Text>
         <View style={styles.roleRow}>
-          <Text style={styles.demoTag}>CHAT: DEMO</Text>
           <Pressable onPress={() => { tracking.stop(); logout(); }} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
         </View>
         {role === 'employee' && tracking.enabled &&
@@ -195,7 +126,8 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
           ))}
         </ScrollView>
       </View>
-      <ScrollView style={styles.main} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {tab === 'Chat' && <Chat profile={profile} />}
+      <ScrollView style={[styles.main, tab === 'Chat' && styles.hidden]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {role === 'employee' && <Panel title="Location sharing">
           {!tracking.enabled && <Text style={styles.bodyText}>{tracking.message}</Text>}
           {(!tracking.enabled || tab === 'Attendance') &&
@@ -227,8 +159,7 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#0e1932', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 18 },
   brand: { fontSize: 26, color: '#ffffff', fontWeight: '900', letterSpacing: 2 },
   headerCaption: { color: '#bdc9e4', marginTop: 3, fontSize: 13 },
-  roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16 },
-  demoTag: { color: '#ffe2a1', backgroundColor: '#4c381c', fontWeight: '800', fontSize: 10, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 6, overflow: 'hidden' },
+  roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 16 },
   roleButton: { borderColor: '#8394b7', borderWidth: 1, borderRadius: 9, paddingVertical: 8, paddingHorizontal: 11 },
   roleButtonText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
   tabBar: { backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#e5eaf2' },
@@ -238,6 +169,7 @@ const styles = StyleSheet.create({
   tabText: { color: '#64748b', fontWeight: '600' },
   activeTabText: { color: '#2057c4' },
   main: { flex: 1 },
+  hidden: { display: 'none' },
   content: { padding: 16, paddingBottom: 40 },
   pageTitle: { color: '#0e1932', fontSize: 24, fontWeight: '800', marginBottom: 12 },
   panel: { padding: 16, backgroundColor: '#ffffff', borderRadius: 16, marginBottom: 14, borderWidth: 1, borderColor: '#e6ecf4' },
@@ -249,17 +181,8 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.5 },
   buttonText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
   buttonSecondaryText: { color: '#2256b6' },
-  detail: { fontSize: 12, color: '#5d6e86', marginTop: 10, lineHeight: 18 },
   listItem: { borderTopWidth: 1, borderTopColor: '#e9eef5', paddingVertical: 12 },
   listTitle: { fontSize: 14, fontWeight: '700', color: '#22324b', marginBottom: 4 },
-  input: { borderWidth: 1, borderColor: '#d5dfec', color: '#1b2b41', borderRadius: 10, backgroundColor: '#fbfdff', padding: 12, marginVertical: 8, minHeight: 46 },
-  roomTabs: { paddingVertical: 8 },
-  roomChip: { borderWidth: 1, borderColor: '#d7e0ed', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 20, marginRight: 7, backgroundColor: '#f5f8fc' },
-  roomChipSelected: { backgroundColor: '#1f5bd1', borderColor: '#1f5bd1' },
-  roomChipText: { color: '#35445a', fontSize: 12, fontWeight: '600' },
-  roomChipTextSelected: { color: '#ffffff' },
-  messageBubble: { padding: 12, backgroundColor: '#f2f6fd', borderRadius: 10, marginVertical: 6 },
-  messageSender: { color: '#1759c3', fontWeight: '800', marginBottom: 3, fontSize: 12 },
   footer: { color: '#8a97a9', textAlign: 'center', fontSize: 11, paddingTop: 12 },
 });
 

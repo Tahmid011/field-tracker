@@ -209,6 +209,15 @@ Run `npx.cmd tsc --noEmit` and `npm.cmd run test:visits` for automated checks. T
 
 Run `npm.cmd run test:notices` to check the rules and real-time lifecycle in an isolated Firestore emulator.
 
+## Phase 6 chat on Pixel 7
+
+1. Reload the installed app against the local emulators. As an employee, open **Chat** → **New private conversation**, search for a same-company coworker by name or employee ID, and send a text. Open the same coworker again and verify the same thread appears.
+2. As that coworker, open **Chat**, check the preview and unread count, then open the thread and tap **Mark as read**. Reply and verify delivery across both accounts. Use **Load older messages** after the first 25 messages.
+3. As a company admin, create a group and add employees in **Group settings**. Promote one to **Group Admin**. As that employee, edit the description, add or remove a regular member, and remove a test message. Confirm the admin can demote the employee and archive the group. An archived group keeps its history for members. A company admin must join a group before viewing or moderating its messages.
+4. Interrupt the connection during a send. Reconnect, reopen the same thread, and tap **Retry send** if confirmation is pending. Confirm the message appears once. Company admins should have no private-chat section.
+
+Run `npm.cmd run test:chat` to exercise Auth, Firestore rules and chat transactions on separate local emulator ports.
+
 1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
 2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.
 3. Temporarily take the Pixel offline. The last update should stop changing. Reconnect and send a fresh fix. Android may delay deliveries in Battery Saver or when the app is restricted.
