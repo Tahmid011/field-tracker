@@ -1,7 +1,8 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // The authenticated storeVisit callable authorizes and streams visit photos.
+    // The authenticated storeVisit and chat callables authorize and stream media.
+    match /chatMedia/{path=**} { allow read, write: if false; }
     // Client SDKs cannot read them directly or mint download URLs.
     match /{path=**} { allow read, write: if false; }
   }

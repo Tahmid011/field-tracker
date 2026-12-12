@@ -14,6 +14,8 @@ export type ChatGroup = GroupFields & {
   archivedAt: Timestamp | null;
 };
 export type ChatRoom = PrivateChat | ChatGroup;
+export type ChatAttachment = { kind: 'photo' | 'voice'; contentType: string; size: number; durationMs?: number };
+export type LocalChatAttachment = { kind: ChatAttachment['kind']; uri: string; durationMs?: number };
 export type ChatMessage = {
   id: string;
   senderUid: string;
@@ -22,6 +24,7 @@ export type ChatMessage = {
   sequence: number;
   createdAt: Timestamp;
   removedAt: Timestamp | null;
+  attachment?: ChatAttachment;
 };
 export type ChatReceipt = { received: number; readThrough?: number; lastReceivedSequence: number };
-export type PendingChatMessage = { id: string; text: string };
+export type PendingChatMessage = { id: string; text: string; attachment?: LocalChatAttachment };

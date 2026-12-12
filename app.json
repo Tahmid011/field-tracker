@@ -23,6 +23,14 @@
           "cameraPermission": "FieldTrack uses the camera to take store visit photos.",
           "photosPermission": "FieldTrack lets you select a store visit photo."
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow FieldTrack to record voice messages when you press Record.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
       ]
     ]
   }

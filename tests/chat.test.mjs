@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, inMemoryPersistence, initializeAuth, signInWithEmailAndPassword } from 'firebase/auth';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
+import { getBytes, getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction,
   serverTimestamp, setDoc, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 
 const projectId = 'demo-fieldtrack-chat';
+const bucket = `${projectId}.appspot.com`;
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const password = 'isolated-test-password';
 const apps = [];
@@ -213,4 +216,134 @@ test('group roles enforce scoped management, protected managers, moderation and 
   assert.equal((await getDocs(messages(alice, 'group', id))).size, 2);
   await rejectCode(alice, outgoing('group', id, alice), 'failed-precondition');
   await assertFails(updateDoc(ref, { name: 'Archived change', updatedAt: serverTimestamp() }));
+});
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLZ0AAAAASUVORK5CYII=';
+
+function voiceFixture(ms = 1000, sampleDuration = ms) {
+  function box(name, ...parts) {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(8 + parts.reduce((sum, part) => sum + part.length, 0));
+    header.write(name, 4);
+    return Buffer.concat([header, ...parts]);
+  }
+  const time = Buffer.alloc(20);
+  time.writeUInt32BE(1000, 12);
+  time.writeUInt32BE(ms, 16);
+  const handler = Buffer.alloc(12);
+  handler.write('soun', 8);
+  const format = Buffer.alloc(8);
+  format.writeUInt32BE(1, 4);
+  const timing = Buffer.alloc(16);
+  timing.writeUInt32BE(1, 4);
+  timing.writeUInt32BE(1, 8);
+  timing.writeUInt32BE(sampleDuration, 12);
+  const table = box('stbl', box('stsd', format, box('mp4a')), box('stts', timing));
+  const track = box('trak', box('mdia', box('mdhd', time), box('hdlr', handler), box('minf', table)));
+  return Buffer.concat([box('ftyp', Buffer.from('M4A \0\0\0\0M4A ')), box('moov', box('mvhd', time), track),
+    box('mdat', Buffer.from([0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]))]).toString('base64');
+}
+
+test('private media retries, validated read receipts and Storage denial', async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST, 'Start the isolated Storage emulator.');
+  const { alice, bob, other, carol, admin } = users;
+  const { id } = (await alice.call(open(bob.uid))).data;
+  const baseline = (await getDocs(messages(alice, 'private', id))).size;
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const payload = { ...outgoing('private', id, alice, ''), attachment: { kind: 'photo', data: png } };
+  const bytes = Buffer.from(png, 'base64');
+  const expectedId = hash(JSON.stringify([alice.uid, payload.messageId]));
+  const storagePath = `chatMedia/a/private/${id}/${expectedId}-${hash(bytes)}`;
+  // Simulate interruption after Storage succeeded but before the message transaction.
+  await env.withSecurityRulesDisabled(context => uploadBytes(
+    storageRef(context.storage(`gs://${bucket}`), storagePath), bytes,
+    { contentType: 'image/png', customMetadata: { senderUid: alice.uid } },
+  ));
+  assert.equal((await getDoc(doc(messages(alice, 'private', id), expectedId))).exists(), false);
+  const sends = await Promise.all([alice.call(payload), alice.call(payload)]);
+  assert.ok(sends.every(send => send.data.id === expectedId));
+  const record = (await getDoc(doc(messages(bob, 'private', id), expectedId))).data();
+  assert.equal(record.attachment.kind, 'photo');
+  assert.equal(record.attachment.size, bytes.length);
+  assert.equal(record.attachment.url, undefined);
+  assert.equal((await getDocs(messages(alice, 'private', id))).size, baseline + 1);
+  const download = { action: 'attachment', kind: 'private', roomId: id, messageId: expectedId };
+  assert.deepEqual((await bob.call(download)).data, { contentType: 'image/png', data: png });
+  for (const denied of [other, carol, admin]) {
+    await rejectCode(denied, download, 'permission-denied');
+    await rejectCode(denied, { ...outgoing('private', id, denied, ''), attachment: payload.attachment }, 'permission-denied');
+  }
+  for (const user of [alice, bob, other, admin]) {
+    const file = storageRef(env.authenticatedContext(user.uid).storage(`gs://${bucket}`), storagePath);
+    await assertFails(getBytes(file));
+    await assertFails(getDownloadURL(file));
+    await assertFails(uploadBytes(file, bytes));
+  }
+  await rejectCode(alice, { ...payload, messageId: doc(messages(alice, 'private', id)).id,
+    attachment: { kind: 'photo', data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') } }, 'invalid-argument');
+  const position = (await getDoc(receipt(bob, 'private', id))).data();
+  const read = { action: 'readPrivate', kind: 'private', roomId: id, received: position.received, sequence: record.sequence };
+  assert.deepEqual((await bob.call({ ...read, sequence: record.sequence + 1 })).data, { saved: false });
+  await rejectCode(admin, read, 'permission-denied');
+  await rejectCode(bob, { ...read, uid: alice.uid }, 'invalid-argument');
+  const markerPath = `companies/a/privateChats/${id}/readReceipts/${bob.uid}`;
+  assert.equal((await getDoc(doc(alice.db, markerPath))).exists(), false);
+  assert.deepEqual((await bob.call(read)).data, { saved: true });
+  const marker = (await getDoc(doc(alice.db, markerPath))).data();
+  assert.equal(marker.throughSequence, record.sequence);
+  assert.ok(marker.readAt instanceof Timestamp);
+  assert.equal((await getDoc(receipt(bob, 'private', id))).get('readThrough'), position.received);
+  await assertFails(getDoc(doc(admin.db, markerPath)));
+  await assertFails(getDoc(doc(carol.db, markerPath)));
+  await assertFails(updateDoc(doc(bob.db, markerPath), { throughSequence: 999 }));
+  await assertFails(getDoc(receipt(alice, 'private', id, bob.uid)));
+  const movePeer = companyId => env.withSecurityRulesDisabled(context =>
+    updateDoc(doc(context.firestore(), 'users', bob.uid), { companyId }));
+  await movePeer('b');
+  try {
+    const blocked = { ...payload, messageId: doc(messages(alice, 'private', id)).id };
+    await rejectCode(alice, blocked, 'failed-precondition');
+    const key = hash(JSON.stringify([alice.uid, blocked.messageId]));
+    const blockedPath = `chatMedia/a/private/${id}/${key}-${hash(bytes)}`;
+    await env.withSecurityRulesDisabled(context =>
+      assert.rejects(getBytes(storageRef(context.storage(`gs://${bucket}`), blockedPath)), { code: 'storage/object-not-found' }));
+  } finally {
+    await movePeer('a');
+  }
+});
+
+test('voice media validates duration and ownership, and moderation or removal revokes access', async () => {
+  const { admin, otherAdmin, alice, bob, carol, other } = users;
+  const group = doc(rooms(admin, 'group'));
+  const { id } = group;
+  await setDoc(group, createGroup(admin));
+  await changeMember(admin, id, alice.uid, 'member');
+  await changeMember(admin, id, alice.uid, 'groupAdmin');
+  await changeMember(alice, id, bob.uid, 'member');
+  const voice = voiceFixture();
+  const payload = { ...outgoing('group', id, bob, ''), attachment: { kind: 'voice', data: voice } };
+  await rejectCode(bob, { ...payload, attachment: { ...payload.attachment, data: png } }, 'invalid-argument');
+  await rejectCode(bob, { ...payload, attachment: { ...payload.attachment, data: voiceFixture(120001) } }, 'invalid-argument');
+  await rejectCode(bob, { ...payload, attachment: { ...payload.attachment, data: voiceFixture(1000, 120001) } }, 'invalid-argument');
+  const first = await bob.call(payload);
+  const retry = await bob.call(payload);
+  assert.equal(first.data.id, retry.data.id);
+  const messageId = first.data.id;
+  const media = (await getDoc(doc(messages(alice, 'group', id), messageId))).get('attachment');
+  assert.equal(media.kind, 'voice');
+  assert.equal(media.durationMs, 1000);
+  const download = { action: 'attachment', kind: 'group', roomId: id, messageId };
+  assert.deepEqual((await alice.call(download)).data, { contentType: 'audio/mp4', data: voice });
+  for (const denied of [otherAdmin, carol, other]) await rejectCode(denied, download, 'permission-denied');
+  await assertFails(updateDoc(doc(messages(bob, 'group', id), messageId), { attachment: { ...media, durationMs: 2 } }));
+  await assertFails(updateDoc(doc(messages(alice, 'group', id), messageId), {
+    text: '', removedAt: serverTimestamp(), attachment: { ...media, durationMs: 2 },
+  }));
+  await updateDoc(doc(messages(alice, 'group', id), messageId), { text: '', removedAt: serverTimestamp() });
+  await rejectCode(admin, download, 'not-found');
+  await changeMember(alice, id, bob.uid, null);
+  const photo = await alice.call({ ...outgoing('group', id, alice, ''), attachment: { kind: 'photo', data: png } });
+  await rejectCode(bob, { ...download, messageId: photo.data.id }, 'permission-denied');
+  await rejectCode(bob, { ...payload, messageId: doc(messages(bob, 'group', id)).id }, 'permission-denied');
+  assert.equal((await getDocs(messages(admin, 'group', id))).size, 2);
 });

@@ -8,7 +8,7 @@ Phase 4 adds employee store visits and company visit history. See [Pixel 7 store
 
 Phase 5 adds company notices and unread counts. See [Pixel 7 notice testing](DEVELOPMENT_SETUP.md#phase-5-notices-on-pixel-7).
 
-Phase 6 adds private employee messages and admin-managed group chat. See [Pixel 7 chat testing](DEVELOPMENT_SETUP.md#phase-6-chat-on-pixel-7).
+Phase 6 adds private employee messages, group chat, photo sharing, voice messages, and private read receipts. See [Pixel 7 chat testing](DEVELOPMENT_SETUP.md#phase-6-chat-on-pixel-7).
 
 # FieldTrack — Android starter for Codex
 

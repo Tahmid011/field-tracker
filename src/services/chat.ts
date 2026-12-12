@@ -4,9 +4,10 @@ import {
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } from '../config/firebase';
+import { encodeChatAttachment, persistChatAttachment, removeLocalChatFile, uploadChatMedia } from './chatMedia';
 import type { Profile } from '../types/account';
 import type {
-  ChatGroup, ChatMessage, ChatReceipt, ChatRoom, Coworker, GroupFields, GroupRole, PendingChatMessage, PrivateChat,
+  ChatGroup, ChatMessage, ChatReceipt, ChatRoom, Coworker, GroupFields, GroupRole, LocalChatAttachment, PendingChatMessage, PrivateChat,
 } from '../types/chat';
 
 export const chatLimits = { message: 2000, name: 80, description: 500, groupMembers: 40 };
@@ -75,6 +76,23 @@ export async function markChatRead(profile: Profile, room: ChatRoom, received: n
     const snapshot = await tx.get(receipt);
     if (snapshot.exists() && (snapshot.get('readThrough') ?? 0) < received) tx.update(receipt, { readThrough: received });
   });
+}
+
+export function confirmPrivateReads(profile: Profile, room: PrivateChat, receipt: ChatReceipt) {
+  return callChat<{ saved: boolean }>(profile, {
+    action: 'readPrivate', kind: room.kind, roomId: room.id, received: receipt.received, sequence: receipt.lastReceivedSequence,
+  });
+}
+
+export function watchPrivateReadPositions(profile: Profile, room: PrivateChat, receive: (positions: Record<string, number>) => void) {
+  return onSnapshot(collection(doc(privateChats(profile), room.id), 'readReceipts'), { includeMetadataChanges: true },
+    snapshot => {
+      if (!snapshot.metadata.fromCache) receive(Object.fromEntries(snapshot.docs.map(record => [record.id, record.get('throughSequence')])));
+    }, () => receive({}));
+}
+
+export function fetchChatAttachment(profile: Profile, room: ChatRoom, messageId: string) {
+  return callChat<{ data: string; contentType: string }>(profile, { action: 'attachment', kind: room.kind, roomId: room.id, messageId });
 }
 
 export async function saveGroup(profile: Profile, fields: GroupFields, id?: string) {
@@ -151,15 +169,21 @@ export function loadPendingMessage(profile: Profile, room: ChatRoom) {
   return changeOutbox(key, () => readOutbox(key));
 }
 
-export async function queueChatMessage(profile: Profile, room: ChatRoom, input: string) {
+export async function queueChatMessage(profile: Profile, room: ChatRoom, input: string, attachment?: LocalChatAttachment) {
   const text = input.trim();
-  if (!text || text.length > chatLimits.message) throw new Error('Enter a message of 1–2,000 characters.');
+  if ((!text && !attachment) || text.length > chatLimits.message) throw new Error('Enter a message of up to 2,000 characters or attach a file.');
   const key = outboxKey(profile, room);
   return changeOutbox(key, async () => {
     const saved = await readOutbox(key);
     if (saved) return saved;
-    const pending = { id: doc(messages(profile, room)).id, text };
-    await AsyncStorage.setItem(key, JSON.stringify(pending));
+    const id = doc(messages(profile, room)).id;
+    const pending: PendingChatMessage = { id, text, ...(attachment && { attachment: persistChatAttachment(attachment, id) }) };
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(pending));
+    } catch (error) {
+      if (pending.attachment) removeLocalChatFile(pending.attachment.uri);
+      throw error;
+    }
     return pending;
   });
 }
@@ -167,12 +191,18 @@ export async function queueChatMessage(profile: Profile, room: ChatRoom, input: 
 export function discardPendingMessage(profile: Profile, room: ChatRoom, id: string) {
   const key = outboxKey(profile, room);
   return changeOutbox(key, async () => {
-    if ((await readOutbox(key))?.id === id) await AsyncStorage.removeItem(key);
+    const pending = await readOutbox(key);
+    if (pending?.id !== id) return;
+    await AsyncStorage.removeItem(key);
+    if (pending.attachment) removeLocalChatFile(pending.attachment.uri);
   });
 }
 
-export async function sendChatMessage(profile: Profile, room: ChatRoom, pending: PendingChatMessage) {
-  const result = await callChat<{ id: string }>(profile, { action: 'send', kind: room.kind, roomId: room.id, messageId: pending.id, text: pending.text });
+export async function sendChatMessage(profile: Profile, room: ChatRoom, pending: PendingChatMessage, progress: (value: number) => void) {
+  const payload = { action: 'send', kind: room.kind, roomId: room.id, messageId: pending.id, text: pending.text };
+  const result = pending.attachment ? await uploadChatMedia(profile.uid, {
+    ...payload, attachment: { kind: pending.attachment.kind, data: await encodeChatAttachment(pending.attachment) },
+  }, progress) : await callChat<{ id: string }>(profile, payload);
   if (!result.id) throw new Error('The server did not confirm this message. Retry it from this conversation.');
   await discardPendingMessage(profile, room, pending.id);
 }

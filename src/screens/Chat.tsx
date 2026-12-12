@@ -40,7 +40,8 @@ function RoomCard({ profile, room, name, unread, onOpen, onSettings }: {
       </View>
       {room.kind === 'group' && <Text style={styles.muted}>{room.memberUids.length} members{room.archivedAt ? ' · Archived' : ''}</Text>}
       {member && (preview ? <>
-        <Text style={styles.text} numberOfLines={1}>{preview.removedAt ? 'Message removed' : `${preview.senderUid === profile.uid ? 'You' : preview.senderName}: ${preview.text}`}</Text>
+        <Text style={styles.text} numberOfLines={1}>{preview.removedAt ? 'Message removed' :
+          `${preview.senderUid === profile.uid ? 'You' : preview.senderName}: ${preview.text || (preview.attachment?.kind === 'photo' ? 'Photo' : 'Voice message')}`}</Text>
         <Text style={styles.muted}>{chatTime.format(preview.createdAt.toDate())}</Text>
       </> : <Text style={styles.muted}>{failed ? 'Preview unavailable' : preview === null ? 'No messages yet' : 'Loading preview…'}</Text>)}
       {!member && <Text style={styles.muted}>{room.kind === 'group' && room.archivedAt ? 'View group settings' : 'Open group to join'}</Text>}

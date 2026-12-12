@@ -212,11 +212,20 @@ Run `npm.cmd run test:notices` to check the rules and real-time lifecycle in an 
 ## Phase 6 chat on Pixel 7
 
 1. Reload the installed app against the local emulators. As an employee, open **Chat** → **New private conversation**, search for a same-company coworker by name or employee ID, and send a text. Open the same coworker again and verify the same thread appears.
-2. As that coworker, open **Chat**, check the preview and unread count, then open the thread and tap **Mark as read**. Reply and verify delivery across both accounts. Use **Load older messages** after the first 25 messages.
+2. As that coworker, open **Chat**, check the preview and unread count, then open the thread and confirm the count clears. Reply and verify delivery across both accounts. Use **Load older messages** after the first 25 messages.
 3. As a company admin, create a group and add employees in **Group settings**. Promote one to **Group Admin**. As that employee, edit the description, add or remove a regular member, and remove a test message. Confirm the admin can demote the employee and archive the group. An archived group keeps its history for members. A company admin must join a group before viewing or moderating its messages.
 4. Interrupt the connection during a send. Reconnect, reopen the same thread, and tap **Retry send** if confirmation is pending. Confirm the message appears once. Company admins should have no private-chat section.
 
 Run `npm.cmd run test:chat` to exercise Auth, Firestore rules and chat transactions on separate local emulator ports.
+
+### Chat photos, voice messages and read receipts
+
+1. On the installed Pixel 7 build, reload from Metro. In a private chat, tap **Photo**, take or select a JPEG/PNG, open the preview, and send it. As the recipient, open the thumbnail full-screen. Verify the sender sees **Sent** change to **Read** when the recipient opens the conversation. Verify a group member can receive a photo and an authorized moderator can remove it.
+2. Interrupt the connection during a photo send. Reopen the thread after reconnecting, tap **Retry send**, and check that the photo appears once.
+3. Voice needs one new Android development build with `expo-audio`. The prior Pixel 7 APK has FileSystem and the microphone permission declaration but lacks the Expo Audio module. When ready to build, run `npx.cmd expo prebuild --platform android` to update the generated native project, then `npx.cmd expo run:android --device emulator-5554 --no-bundler` to install it. Use the existing emulator suite and Metro.
+4. On the new build, tap **Microphone** and **Record**. Try denying and then granting permission. Check the timer, stop and preview, then send. As the recipient, play, pause, and replay the clip. Start another recording and cancel or background the app. Verify no recording continues or becomes a sendable draft. A recording stops by two minutes.
+
+Run `npm.cmd run test:chat-media` for upload progress and retry tests and for the recording and playback controls with mocked native audio. The chat emulator suite also verifies private Storage access and Stage 2 message integrity.
 
 1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
 2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.

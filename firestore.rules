@@ -16,9 +16,16 @@ service cloud.firestore {
     match /companies/{companyId}/privateChats/{roomId} {
       allow read: if companyRole(companyId, 'employee') && request.auth.uid in resource.data.participants;
       allow write: if false;
-      match /messages/{messageId} {
-        allow read: if companyRole(companyId, 'employee') && request.auth.uid in
+      function privateParticipant() {
+        return companyRole(companyId, 'employee') && request.auth.uid in
           get(/databases/$(database)/documents/companies/$(companyId)/privateChats/$(roomId)).data.participants;
+      }
+      match /messages/{messageId} {
+        allow read: if privateParticipant();
+        allow write: if false;
+      }
+      match /readReceipts/{uid} {
+        allow read: if privateParticipant();
         allow write: if false;
       }
     }

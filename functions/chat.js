@@ -1,6 +1,7 @@
 const { createHash } = require('node:crypto');
 const { FieldValue } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
+const { decodeAttachment, mediaFile, saveMedia } = require('./chatMedia');
 
 const idPattern = /^[A-Za-z0-9]{20}$/;
 const privateIdPattern = /^[a-f0-9]{64}$/;
@@ -8,14 +9,35 @@ const maxMessage = 2000;
 const actions = {
   directory: ['action'],
   openPrivate: ['action', 'peerUid'],
-  send: ['action', 'kind', 'roomId', 'messageId', 'text'],
+  send: ['action', 'kind', 'roomId', 'messageId', 'text', 'attachment'],
+  attachment: ['action', 'kind', 'roomId', 'messageId'],
+  readPrivate: ['action', 'kind', 'roomId', 'received', 'sequence'],
 };
 
 const hash = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 const segment = value => typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
 const memberOf = (profile, companyId, role) => profile?.active === true && profile.companyId === companyId && profile.role === role;
 
-async function chat({ auth, db, request }) {
+function participants(sender, room, uid, companyId, kind) {
+  const members = kind === 'private' ? room?.participants : room?.memberUids;
+  const role = kind === 'private' ? 'employee' : sender?.role;
+  if (!members?.includes(uid) || !['employee', 'admin'].includes(role) || !memberOf(sender, companyId, role)) {
+    throw new HttpsError('permission-denied', 'You are not a participant in this conversation.');
+  }
+  return members;
+}
+
+async function requirePrivatePeer(db, members, uid, companyId, transaction) {
+  const peerUid = members.find(participant => participant !== uid);
+  if (peerUid) {
+    const ref = db.doc(`users/${peerUid}`);
+    const peer = transaction ? await transaction.get(ref) : await ref.get();
+    if (memberOf(peer.data(), companyId, 'employee')) return;
+  }
+  throw new HttpsError('failed-precondition', 'This coworker is no longer available for private messages.');
+}
+
+async function chat({ auth, db, storage, request }) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use chat.');
   const uid = request.auth.uid;
   const account = await auth.getUser(uid);
@@ -59,38 +81,78 @@ async function chat({ auth, db, request }) {
   }
 
   const { kind, roomId, messageId } = input;
-  const text = typeof input.text === 'string' ? input.text.trim() : '';
-  if (!['private', 'group'].includes(kind) || typeof roomId !== 'string' || typeof messageId !== 'string' ||
-      !(kind === 'private' ? privateIdPattern : idPattern).test(roomId) || !idPattern.test(messageId) ||
-      !text || text.length > maxMessage) {
-    throw new HttpsError('invalid-argument', 'Enter a message of 1–2,000 characters.');
+  if (!['private', 'group'].includes(kind) || typeof roomId !== 'string' ||
+      !(kind === 'private' ? privateIdPattern : idPattern).test(roomId)) {
+    throw new HttpsError('invalid-argument', 'Invalid conversation.');
   }
   const room = company.collection(kind === 'private' ? 'privateChats' : 'chatGroups').doc(roomId);
+  if (input.action === 'readPrivate') {
+    if (kind !== 'private' || !Number.isSafeInteger(input.received) || !Number.isSafeInteger(input.sequence) ||
+        input.received < 1 || input.sequence < 1) {
+      throw new HttpsError('invalid-argument', 'Invalid read position.');
+    }
+    const unread = company.collection('chatReaders').doc(uid).collection('rooms').doc(`private-${roomId}`);
+    const marker = room.collection('readReceipts').doc(uid);
+    return db.runTransaction(async tx => {
+      const [self, group, receipt, previous] = await tx.getAll(userRef, room, unread, marker);
+      participants(self.data(), group.data(), uid, companyId, kind);
+      if (receipt.get('received') !== input.received || receipt.get('lastReceivedSequence') !== input.sequence) return { saved: false };
+      if ((receipt.get('readThrough') ?? 0) < input.received) tx.update(unread, { readThrough: input.received });
+      if ((previous.get('throughSequence') ?? 0) < input.sequence) {
+        tx.set(marker, { throughSequence: input.sequence, readAt: FieldValue.serverTimestamp() });
+      }
+      return { saved: true };
+    });
+  }
+
+  if (input.action === 'attachment') {
+    if (typeof messageId !== 'string' || !privateIdPattern.test(messageId)) throw new HttpsError('invalid-argument', 'Invalid message.');
+    const message = room.collection('messages').doc(messageId);
+    const authorize = async () => {
+      const [self, group, record] = await db.getAll(userRef, room, message);
+      participants(self.data(), group.data(), uid, companyId, kind);
+      const attachment = record.get('attachment');
+      if (!attachment || record.get('removedAt')) throw new HttpsError('not-found', 'This attachment is unavailable.');
+      return attachment;
+    };
+    const attachment = await authorize();
+    const [bytes] = await mediaFile(storage, companyId, kind, roomId, messageId, attachment.key).download();
+    await authorize();
+    return { data: bytes.toString('base64'), contentType: attachment.contentType };
+  }
+
+  const text = typeof input.text === 'string' ? input.text.trim() : '';
+  if (typeof messageId !== 'string' || !idPattern.test(messageId) || typeof input.text !== 'string' ||
+      (!text && !input.attachment) || text.length > maxMessage) {
+    throw new HttpsError('invalid-argument', 'Enter a message of up to 2,000 characters or attach a file.');
+  }
   const message = room.collection('messages').doc(hash([uid, messageId]));
   const sequenceRef = room.collection('internal').doc('sequence');
+  let attachment;
+  if (input.attachment) {
+    const [self, group, existing] = await db.getAll(userRef, room, message);
+    const members = participants(self.data(), group.data(), uid, companyId, kind);
+    if (existing.exists) return { id: message.id };
+    if (kind === 'private') await requirePrivatePeer(db, members, uid, companyId);
+    if (kind === 'group' && group.get('archivedAt')) throw new HttpsError('failed-precondition', 'This group is archived.');
+    const media = decodeAttachment(input.attachment);
+    attachment = media.metadata;
+    await saveMedia(mediaFile(storage, companyId, kind, roomId, message.id, attachment.key), uid, media.bytes, attachment);
+  }
   return db.runTransaction(async tx => {
     const [self, roomSnapshot, existing, sequence] = await tx.getAll(userRef, room, message, sequenceRef);
     const sender = self.data();
     const roomData = roomSnapshot.data();
-    const members = kind === 'private' ? roomData?.participants : roomData?.memberUids;
-    const role = kind === 'private' ? 'employee' : sender?.role;
-    if (!members?.includes(uid) || !['employee', 'admin'].includes(role) || !memberOf(sender, companyId, role)) {
-      throw new HttpsError('permission-denied', 'You are not a participant in this conversation.');
-    }
+    const members = participants(sender, roomData, uid, companyId, kind);
     if (existing.exists) return { id: message.id };
-    if (kind === 'private') {
-      const peerUid = members.find(participant => participant !== uid);
-      const peer = peerUid && await tx.get(db.doc(`users/${peerUid}`));
-      if (!peer || !memberOf(peer.data(), companyId, 'employee')) {
-        throw new HttpsError('failed-precondition', 'This coworker is no longer available for private messages.');
-      }
-    }
+    if (kind === 'private') await requirePrivatePeer(db, members, uid, companyId, tx);
     if (kind === 'group' && roomData.archivedAt) throw new HttpsError('failed-precondition', 'This group is archived.');
     const next = (sequence.get('last') ?? 0) + 1;
     tx.set(sequenceRef, { last: next });
     tx.create(message, {
-      senderUid: uid, senderName: sender.displayName || (role === 'admin' ? 'Company Admin' : 'Employee'),
+      senderUid: uid, senderName: sender.displayName || (sender.role === 'admin' ? 'Company Admin' : 'Employee'),
       text, sequence: next, createdAt: FieldValue.serverTimestamp(), removedAt: null,
+      ...(attachment ? { attachment } : {}),
     });
     for (const recipient of members) {
       if (recipient === uid) continue;

@@ -26,12 +26,14 @@ exports.storeVisit = onCall({ region: 'us-central1', maxInstances: 10, timeoutSe
 
 exports.chat = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
   if (process.env.FUNCTIONS_EMULATOR === 'true' &&
-      (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST)) {
-    throw new HttpsError('unavailable', 'Start the local Auth and Firestore emulators for chat.');
+      (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST ||
+      ((request.data?.attachment || request.data?.action === 'attachment') && !process.env.FIREBASE_STORAGE_EMULATOR_HOST))) {
+    throw new HttpsError('unavailable', 'Start the local Firebase emulators for chat.');
   }
   const { getFirestore } = require('firebase-admin/firestore');
+  const { getStorage } = require('firebase-admin/storage');
   const { chat } = require('./chat');
-  return chat({ auth, db: getFirestore(), request });
+  return chat({ auth, db: getFirestore(), storage: getStorage(), request });
 });
 
 exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
