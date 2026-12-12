@@ -13,6 +13,17 @@ exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, r
   return recordAttendance({ auth, db: getFirestore(), request });
 });
 
+exports.storeVisit = onCall({ region: 'us-central1', maxInstances: 10, timeoutSeconds: 60 }, request => {
+  if (process.env.FUNCTIONS_EMULATOR === 'true' &&
+      (!process.env.FIREBASE_STORAGE_EMULATOR_HOST || !process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST)) {
+    throw new HttpsError('unavailable', 'Start the local Auth, Firestore, and Storage emulators for store visits.');
+  }
+  const { getFirestore } = require('firebase-admin/firestore');
+  const { getStorage } = require('firebase-admin/storage');
+  const { storeVisit } = require('./visits');
+  return storeVisit({ auth, db: getFirestore(), storage: getStorage(), request });
+});
+
 exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   // Verify revocation/disabled status as well as the callable's token signature.

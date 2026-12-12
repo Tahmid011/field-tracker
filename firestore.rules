@@ -14,6 +14,11 @@ service cloud.firestore {
       // All membership changes go through the Admin SDK on trusted infrastructure.
       allow write: if false;
     }
+    match /visits/{visitId} {
+      allow read: if active() && resource.data.companyId == member().companyId &&
+        (member().role == 'admin' || (member().role == 'employee' && resource.data.employeeUid == request.auth.uid));
+      allow write: if false;
+    }
     match /attendance/{shiftId} {
       allow read: if active() && resource.data.companyId == member().companyId &&
         (member().role == 'admin' || (member().role == 'employee' && resource.data.employeeUid == request.auth.uid));

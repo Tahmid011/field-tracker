@@ -27,7 +27,8 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test:rules": "firebase emulators:exec --project demo-fieldtrack --only firestore,storage \"node --test tests/firestore.test.mjs\"",
-    "test:accounts": "firebase emulators:exec --project demo-fieldtrack --only auth,firestore,functions \"node --test tests/accounts.test.mjs\""
+    "test:accounts": "firebase emulators:exec --project demo-fieldtrack --only auth,firestore,functions \"node --test tests/accounts.test.mjs\"",
+    "test:visits": "node scripts/test-visits.cjs"
   },
   "private": true,
   "overrides": {

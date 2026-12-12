@@ -146,6 +146,7 @@ async function startFirebase(ctx, restorePath) {
     args: ['emulators:start', '--non-interactive', '--project', ctx.project, '--config', ctx.configPath, '--only', services.join(','), '--import', snapshot],
     env: {
       ...process.env, TEMP: emulatorTemp, TMP: emulatorTemp, FIREBASE_DEBUG_PATH: ctx.state, GCLOUD_PROJECT: ctx.project,
+      STORAGE_BUCKET_URL: ctx.bucket,
       FUNCTIONS_DISCOVERY_TIMEOUT: String(functionsStartupSeconds),
       // The pinned CLI can discover the SDK manifest without a temporary HTTP listener.
       FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH: 'true',

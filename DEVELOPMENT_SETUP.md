@@ -191,6 +191,16 @@ npx.cmd expo run:android --device emulator-5554 --port 8082
 
 Use the device ID printed by ADB if it differs. Use the existing public Firebase config in your local `.env`. Gradle may download Android dependencies on the first build. This builds and installs the app locally. To reopen an installed build with Metro only, use the same environment variables and run `npx.cmd expo start --dev-client --localhost --port 8082 --android`. Use Expo Go for foreground-only testing.
 
+## Phase 4 store visits on Pixel 7
+
+1. Boot Pixel 7 and run `.\START-FIELDTRACK.bat dev-client` with the existing Firebase Emulator Suite. Confirm that the Functions emulator lists `storeVisit` and that the app displays the emulator Firebase mode. Use the installed development build.
+2. Sign in with an existing employee test account. Open **Visits** before checking in and verify **Submit visit with GPS** is disabled. Set a location in the emulator's Extended Controls and check in from **Attendance**.
+3. In **Visits**, enter a store name and address, add an optional note, then take two photos. Confirm both previews appear. Submit and open the saved visit in **My visit history**. Verify its timestamp, GPS, and both photos.
+4. Start another visit and interrupt the app's connection during upload. Reconnect, reopen **Visits**, and tap **Retry visit**. Verify the draft produces one history entry. A retry can reuse uploaded photos. If Android has cleared an unuploaded source photo from its cache, discard the unfinished draft and retake the photos.
+5. Sign in with a same-company admin account and open **Visits**. Filter by the employee and the visit date in Dhaka time. View the visit details and load its photos. Verify a different employee cannot see the visit in their history.
+
+Run `npx.cmd tsc --noEmit` and `npm.cmd run test:visits` for automated checks. The visit suite uses an isolated demo project, separate emulator ports, and its own Storage scratch directory.
+
 1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
 2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.
 3. Temporarily take the Pixel offline. The last update should stop changing. Reconnect and send a fresh fix. Android may delay deliveries in Battery Saver or when the app is restricted.

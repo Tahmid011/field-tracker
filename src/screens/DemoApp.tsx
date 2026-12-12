@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  Image,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -11,16 +10,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Location from 'expo-location';
-import * as ImagePicker from 'expo-image-picker';
 
 import { Profile } from '../types/account';
 import EmployeeManagement from './EmployeeManagement';
 import { CompanyAttendance, EmployeeAttendance } from './Attendance';
 import LiveTracking from './LiveTracking';
+import StoreVisits from './StoreVisits';
 import { useForegroundTracking } from '../services/useForegroundTracking';
 type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
-type Visit = { id: number; store: string; time: string; location: string; imageUri: string };
 type Notice = { id: number; title: string; createdAt: string };
 type Room = { id: string; name: string; kind: 'direct' | 'group' };
 type ChatMessage = { id: number; roomId: string; from: string; text: string; time: string };
@@ -64,9 +61,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const role = profile.role;
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
-  const [storeName, setStoreName] = useState('');
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [visits, setVisits] = useState<Visit[]>([]);
   const [notices, setNotices] = useState<Notice[]>(starterNotices);
   const [noticeText, setNoticeText] = useState('');
   const [rooms, setRooms] = useState<Room[]>(starterRooms);
@@ -79,59 +73,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
 
   const now = () => new Date().toLocaleString();
   const currentPerson = profile.displayName;
-
-  async function readLocation(): Promise<string | null> {
-    try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== 'granted') {
-        Alert.alert('Permission needed', 'Allow location access while using the app to record a GPS reading.');
-        return null;
-      }
-      const result = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      const value = `${result.coords.latitude.toFixed(6)}, ${result.coords.longitude.toFixed(6)}`;
-      return value;
-    } catch (_error) {
-      Alert.alert('GPS unavailable', 'Enable location services on your Android phone and try again.');
-      return null;
-    }
-  }
-
-  async function pickPhoto(source: 'camera' | 'gallery') {
-    try {
-      if (source === 'camera') {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (permission.status !== 'granted') {
-          Alert.alert('Camera permission needed', 'Please allow camera access to take a store photo.');
-          return;
-        }
-      }
-      const result = source === 'camera'
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7 })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 });
-      if (!result.canceled && result.assets.length > 0) {
-        setPhotoUri(result.assets[0].uri);
-      }
-    } catch (_error) {
-      Alert.alert('Photo unavailable', 'Try again on a physical Android phone.');
-    }
-  }
-
-  async function saveStoreVisit() {
-    if (!storeName.trim()) {
-      Alert.alert('Store name required', 'Enter the name of the store you visited.');
-      return;
-    }
-    if (!photoUri) {
-      Alert.alert('Store photo required', 'Take or select a store photo first.');
-      return;
-    }
-    const location = await readLocation();
-    if (!location) return;
-    setVisits(previous => [{ id: Date.now(), store: storeName.trim(), time: now(), location, imageUri: photoUri }, ...previous]);
-    setStoreName('');
-    setPhotoUri(null);
-    Alert.alert('Demo visit saved', 'This visit is stored in temporary app memory, not uploaded to a server.');
-  }
 
   function postNotice() {
     if (role !== 'admin' || !noticeText.trim()) return;
@@ -165,20 +106,18 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <>
           <Panel title="Today's overview">
             <Text style={styles.bodyText}>Hello, {currentPerson}.</Text>
-            <Text style={styles.muted}>Store visits, notices and chat are local demos.</Text>
+            <Text style={styles.muted}>Notices and chat are local demos.</Text>
             <View style={styles.statRow}>
-              <View style={styles.stat}><Text style={styles.statNumber}>{visits.length}</Text><Text style={styles.statLabel}>Store visits</Text></View>
               <View style={styles.stat}><Text style={styles.statNumber}>{notices.length}</Text><Text style={styles.statLabel}>Notices</Text></View>
             </View>
           </Panel>
           <Panel title="Quick actions">
             <ActionButton label={role === 'admin' ? 'View company attendance' : 'Open my attendance'} onPress={() => setTab('Attendance')} />
-            <ActionButton label="Record a store visit" secondary onPress={() => setTab('Visits')} />
+            <ActionButton label={role === 'admin' ? 'View company visits' : 'Record a store visit'} secondary onPress={() => setTab('Visits')} />
             <ActionButton label="Open messages" secondary onPress={() => setTab('Chat')} />
           </Panel>
           <Panel title="Coming in the next phases">
-            <Text style={styles.bodyText}>Cloud visit reports, live admin map, private/group messaging, push notices and voice/video calls.</Text>
-            <Text style={styles.muted}>Calls and background employee tracking are NOT enabled in this starter.</Text>
+            <Text style={styles.bodyText}>Private/group messaging, push notices and voice/video calls.</Text>
           </Panel>
         </>
       );
@@ -192,31 +131,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       return <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
     }
 
-    if (tab === 'Visits') {
-      return (
-        <>
-          <Panel title="New store visit">
-            <Text style={styles.muted}>Take a photo while visiting the store, then save the visit with GPS.</Text>
-            <TextInput value={storeName} onChangeText={setStoreName} placeholder="Store name (e.g. City Mart)" placeholderTextColor="#8b98a8" style={styles.input} />
-            <ActionButton label="Take store photo" onPress={() => { void pickPhoto('camera'); }} />
-            <ActionButton label="Choose photo from gallery" secondary onPress={() => { void pickPhoto('gallery'); }} />
-            {photoUri && <Image source={{ uri: photoUri }} style={styles.preview} resizeMode="cover" />}
-            <ActionButton label="Save demo visit with GPS" onPress={() => { void saveStoreVisit(); }} />
-          </Panel>
-          <Panel title={`My store visits (${visits.length})`}>
-            {visits.length === 0 && <Text style={styles.muted}>No visits recorded yet.</Text>}
-            {visits.map(item => (
-              <View key={item.id} style={styles.listItem}>
-                <Image source={{ uri: item.imageUri }} style={styles.visitThumbnail} resizeMode="cover" />
-                <Text style={styles.listTitle}>{item.store}</Text>
-                <Text style={styles.muted}>{item.time}</Text>
-                <Text style={styles.detail}>GPS: {item.location}</Text>
-              </View>
-            ))}
-          </Panel>
-        </>
-      );
-    }
+    if (tab === 'Visits') return null;
 
     if (tab === 'Notices') {
       return (
@@ -287,9 +202,8 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
           ))}
         </Panel>
         <Panel title="Local demo activity">
-          <Text style={styles.bodyText}>Visit reports: {visits.length}</Text>
           <Text style={styles.bodyText}>Notices: {notices.length}</Text>
-          <Text style={styles.muted}>Visit reports and notices in this panel use local demo data.</Text>
+          <Text style={styles.muted}>Notices in this panel use local demo data.</Text>
         </Panel>
       </>
     );
@@ -302,7 +216,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <Text style={styles.brand}>FIELDTRACK</Text>
         <Text style={styles.headerCaption}>Company field team management</Text>
         <View style={styles.roleRow}>
-          <Text style={styles.demoTag}>VISITS, NOTICES &amp; CHAT: DEMO</Text>
+          <Text style={styles.demoTag}>NOTICES &amp; CHAT: DEMO</Text>
           <Pressable onPress={() => { tracking.stop(); logout(); }} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
         </View>
         {role === 'employee' && tracking.enabled &&
@@ -335,8 +249,9 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
             )} />}
           {!!tracking.backgroundError && <Text accessibilityRole="alert" style={styles.muted}>{tracking.backgroundError}</Text>}
         </Panel>}
-        <Text style={styles.pageTitle}>{tab}</Text>
+        <Text style={styles.pageTitle}>{tab === 'Visits' && role === 'admin' ? 'Admin visits' : tab}</Text>
         {renderTabContent()}
+        <StoreVisits profile={profile} visible={tab === 'Visits'} />
         <Text style={styles.footer}>FieldTrack · Firebase login and attendance · Foreground GPS</Text>
       </ScrollView>
     </SafeAreaView>
@@ -379,8 +294,6 @@ const styles = StyleSheet.create({
   listTitle: { fontSize: 14, fontWeight: '700', color: '#22324b', marginBottom: 4 },
   input: { borderWidth: 1, borderColor: '#d5dfec', color: '#1b2b41', borderRadius: 10, backgroundColor: '#fbfdff', padding: 12, marginVertical: 8, minHeight: 46 },
   multiline: { minHeight: 90, textAlignVertical: 'top' },
-  preview: { height: 180, width: '100%', marginTop: 12, borderRadius: 12 },
-  visitThumbnail: { width: '100%', height: 150, borderRadius: 10, marginBottom: 8 },
   roomTabs: { paddingVertical: 8 },
   roomChip: { borderWidth: 1, borderColor: '#d7e0ed', paddingVertical: 8, paddingHorizontal: 11, borderRadius: 20, marginRight: 7, backgroundColor: '#f5f8fc' },
   roomChipSelected: { backgroundColor: '#1f5bd1', borderColor: '#1f5bd1' },
