@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, doc, limit, onSnapshot, orderBy, query, Timestamp, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { emulatorHost, firebase, firebaseMode, firebaseProjectId } from '../config/firebase';
+import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } from '../config/firebase';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { attendanceLocation } from './attendance';
@@ -61,31 +61,50 @@ export async function visitPhotoData(uri: string): Promise<string> {
   }
 }
 
-function visitCall<T>(profile: Profile) {
+function visitCall<T>(profile: Profile, timeout = 60_000) {
   if (firebase!.auth.currentUser?.uid !== profile.uid) throw new Error('Sign in again to use store visits.');
-  return httpsCallable<unknown, T>(firebase!.functions, 'storeVisit', { timeout: 60_000 });
+  return httpsCallable<unknown, T>(firebase!.functions, 'storeVisit', { timeout });
 }
 
-export async function submitVisit(profile: Profile, initial: VisitDraft, update: (next: VisitDraft, message: string) => void) {
+type UploadReceipt = { saved: true } | { saved: false; photoKey: string | null };
+
+export async function submitVisit(profile: Profile, initial: VisitDraft, retry: boolean, update: (next: VisitDraft, message: string) => void) {
   let draft = initial;
+  async function call<T>(action: 'recoverUpload' | 'upload' | 'submit', payload: object) {
+    try {
+      // Emulator worker startup is outside the handler's execution timeout.
+      return (await visitCall<T>(profile, isEmulator ? 180_000 : 60_000)({
+        ...payload, action, visitId: draft.visitId, shiftId: draft.shiftId,
+      })).data;
+    } catch (failure) {
+      const error = failure as { code?: string; message?: string };
+      console.warn('[FieldTrack] Visit request failed', { action, path: `visits/${draft.visitId}`, code: error.code, message: error.message });
+      throw failure;
+    }
+  }
   async function persist(next: VisitDraft, message: string) {
     await AsyncStorage.setItem(draftKey(profile), JSON.stringify(next));
     draft = next;
     update(next, message);
   }
   await persist(draft, 'Preparing visit…');
-  const { visitId, shiftId, photos, storeName, address, notes } = draft;
+  const { photos, storeName, address, notes } = draft;
   while (draft.photoKeys.length < photos.length) {
     const index = draft.photoKeys.length;
-    update(draft, `Uploading photo ${index + 1} of ${photos.length}…`);
-    const image = await visitPhotoData(photos[index]);
-    const { data } = await visitCall<{ saved: true } | { saved: false; photoKey: string }>(profile)({
-      action: 'upload', visitId, shiftId, index, image,
-    });
+    let data: UploadReceipt = { saved: false, photoKey: null };
+    if (retry) {
+      update(draft, `Checking uploaded photo ${index + 1}…`);
+      data = await call<UploadReceipt>('recoverUpload', { index });
+    }
+    if (!data.saved && !data.photoKey) {
+      update(draft, `Uploading photo ${index + 1} of ${photos.length}…`);
+      data = await call<UploadReceipt>('upload', { index, image: await visitPhotoData(photos[index]) });
+    }
     if (data.saved) {
       await clearVisitDraft(profile);
       return;
     }
+    if (!data.photoKey) throw new Error('The server did not return a photo receipt. Retry this draft.');
     await persist({ ...draft, photoKeys: [...draft.photoKeys, data.photoKey] }, 'Preparing visit…');
   }
   if (!draft.location) {
@@ -96,9 +115,8 @@ export async function submitVisit(profile: Profile, initial: VisitDraft, update:
     }
     await persist({ ...draft, location }, 'Saving visit…');
   }
-  await visitCall<{ saved: true }>(profile)({
-    action: 'submit', visitId, shiftId, storeName, address, notes, photoKeys: draft.photoKeys, location: draft.location,
-  });
+  const result = await call<{ saved: true }>('submit', { storeName, address, notes, photoKeys: draft.photoKeys, location: draft.location });
+  if (result.saved !== true) throw new Error('The server did not confirm the visit. Retry this draft.');
   await clearVisitDraft(profile);
 }
 

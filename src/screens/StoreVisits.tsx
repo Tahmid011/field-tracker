@@ -80,7 +80,7 @@ function EmployeeVisitForm({ profile }: { profile: Profile }) {
     setMessage('');
     try {
       const pending = draft ?? createVisitDraft(fields, photos, shiftId!);
-      await submitVisit(profile, pending, (next, progress) => {
+      await submitVisit(profile, pending, !!draft, (next, progress) => {
         setDraft(next);
         setBusy(progress);
       });
@@ -93,7 +93,7 @@ function EmployeeVisitForm({ profile }: { profile: Profile }) {
       const error = failure as { code?: string; message?: string; details?: { reason?: string } };
       if (error.details?.reason === 'shift-ended') setShiftEnded(true);
       const interrupted = ['functions/unavailable', 'functions/deadline-exceeded', 'functions/internal'].includes(error.code ?? '');
-      setMessage(interrupted ? 'Could not confirm the upload. Reconnect and retry this draft.' : error.message ?? 'Could not save the visit. Retry this draft.');
+      setMessage(interrupted ? `The visit request failed (${error.code}). Retry this draft.` : error.message ?? 'Could not save the visit. Retry this draft.');
     } finally {
       working.current = false;
       setBusy('');

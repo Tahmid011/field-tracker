@@ -80,7 +80,10 @@ test('visit requires an open shift, validates photos, and finalizes once across 
   await rejected(call, upload(4), 'invalid-argument');
   await rejected(call, submit({ address: ' ' }), 'invalid-argument');
   await rejected(call, submit({ location: { latitude: 91, longitude: 0, accuracy: 5 } }), 'invalid-argument');
+  const recover = { action: 'recoverUpload', visitId, shiftId, index: 0 };
+  assert.deepEqual((await call(recover)).data, { saved: false, photoKey: null });
   assert.equal((await call(upload(0))).data.photoKey, pngKey);
+  assert.deepEqual((await call(recover)).data, { saved: false, photoKey: pngKey });
   assert.equal((await call(upload(0))).data.photoKey, pngKey);
   // A retry after a lost response cannot replace the earlier bytes.
   assert.notEqual((await call(upload(0, Buffer.concat([Buffer.from(png, 'base64'), Buffer.from('retry')]).toString('base64')))).data.photoKey, pngKey);
@@ -102,6 +105,7 @@ test('visit requires an open shift, validates photos, and finalizes once across 
     companyId: 'alpha', employeeUid: uid, checkOutAt: new Date(),
   }));
   assert.equal((await call(submit())).data.saved, true);
+  assert.deepEqual((await call(recover)).data, { saved: true });
   await rejected(call, { ...upload(0), visitId: 'phase4Visit000000002' }, 'failed-precondition');
   assert.equal((await getDocs(query(collection(db, 'visits'), where('companyId', '==', 'alpha'), where('employeeUid', '==', uid)))).size, 1);
 });

@@ -1,5 +1,6 @@
 const { FieldValue } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
+const logger = require('firebase-functions/logger');
 const { createHash } = require('node:crypto');
 
 const maxPhotoBytes = 5 * 1024 * 1024;
@@ -30,6 +31,22 @@ function assertOpenShift(state, shift, uid, companyId, shiftId) {
 }
 
 async function storeVisit({ auth, db, storage, request }) {
+  const action = request.data?.action;
+  const visitId = request.data?.visitId;
+  let operation = 'validate request and authenticate';
+  try {
+    return await handleVisit({ auth, db, storage, request, trace: next => { operation = next; } });
+  } catch (error) {
+    logger.warn('Store visit request failed', {
+      action: ['upload', 'recoverUpload', 'submit', 'photo'].includes(action) ? action : 'unknown',
+      path: typeof visitId === 'string' && visitIdentifier.test(visitId) ? `visits/${visitId}` : undefined,
+      operation, code: error.code ?? 'internal',
+    });
+    throw error;
+  }
+}
+
+async function handleVisit({ auth, db, storage, request, trace }) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   const uid = request.auth.uid;
   const caller = await auth.getUser(uid);
@@ -39,19 +56,22 @@ async function storeVisit({ auth, db, storage, request }) {
 
   const input = request.data;
   if (!input || typeof input.visitId !== 'string' || !visitIdentifier.test(input.visitId) ||
-      !['upload', 'submit', 'photo'].includes(input.action)) {
+      !['upload', 'recoverUpload', 'submit', 'photo'].includes(input.action)) {
     throw new HttpsError('invalid-argument', 'Invalid visit request.');
   }
   const profileRef = db.doc(`users/${uid}`);
+  trace('read employee membership');
   const profile = (await profileRef.get()).data();
   if (!profile?.active || typeof profile.companyId !== 'string' || !profile.companyId.trim()) {
     throw new HttpsError('permission-denied', 'An active company membership is required.');
   }
   const { companyId } = profile;
   const visitRef = db.doc(`visits/${input.visitId}`);
+  trace('read existing visit');
   const visit = (await visitRef.get()).data();
-  const photoFile = (employeeUid, index, key) => storage.bucket().file(
-    `visitPhotos/${encodeURIComponent(companyId)}/${encodeURIComponent(employeeUid)}/${input.visitId}/${index}-${key}`);
+  const photoPrefix = (employeeUid, index) =>
+    `visitPhotos/${encodeURIComponent(companyId)}/${encodeURIComponent(employeeUid)}/${input.visitId}/${index}-`;
+  const photoFile = (employeeUid, index, key) => storage.bucket().file(photoPrefix(employeeUid, index) + key);
   const validIndex = Number.isInteger(input.index) && input.index >= 0 && input.index < maxPhotos;
 
   if (input.action === 'photo') {
@@ -76,7 +96,22 @@ async function storeVisit({ auth, db, storage, request }) {
   const stateRef = db.doc(`attendanceState/${uid}`);
   const shiftRef = db.doc(`attendance/${shiftId}`);
 
+  if (input.action === 'recoverUpload') {
+    trace('recover uploaded photo receipt');
+    if (!validIndex) throw new HttpsError('invalid-argument', 'Invalid photo position.');
+    const prefix = photoPrefix(uid, input.index);
+    const [files, nextPage] = await storage.bucket().getFiles({ prefix, maxResults: 2, autoPaginate: false });
+    if (files.length !== 1 || nextPage) return { saved: false, photoKey: null };
+    const [file] = files;
+    const key = file.name.slice(prefix.length);
+    const [metadata] = await file.getMetadata();
+    const matches = photoIdentifier.test(key) && metadata.metadata?.shiftId === shiftId &&
+      Object.hasOwn(imageTypes, metadata.contentType) && Number(metadata.size) > 0 && Number(metadata.size) <= maxPhotoBytes;
+    return { saved: false, photoKey: matches ? key : null };
+  }
+
   if (input.action === 'upload') {
+    trace('validate photo and verify active shift');
     if (!validIndex || typeof input.image !== 'string' || !input.image ||
         input.image.length > Math.ceil(maxPhotoBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.image)) {
       throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo up to 5 MB.');
@@ -92,6 +127,7 @@ async function storeVisit({ auth, db, storage, request }) {
     // use distinct paths, so a retry cannot replace a referenced photo.
     const photoKey = createHash('sha256').update(bytes).digest('hex');
     const file = photoFile(uid, input.index, photoKey);
+    trace('write photo to Storage');
     try {
       await file.save(bytes, {
         resumable: false,
@@ -106,6 +142,7 @@ async function storeVisit({ auth, db, storage, request }) {
     return { saved: false, photoKey };
   }
 
+  trace('validate visit fields');
   const storeName = text(input.storeName, 120, true);
   const address = text(input.address, 240, true);
   const notes = text(input.notes, 1000, false);
@@ -117,6 +154,7 @@ async function storeVisit({ auth, db, storage, request }) {
       Math.abs(longitude) > 180 || accuracy < 0 || accuracy > 100) {
     throw new HttpsError('invalid-argument', 'A valid GPS fix within 100 m and one to four photos are required.');
   }
+  trace('verify uploaded photo metadata');
   const photoTypes = await Promise.all(photoKeys.map(async (key, index) => {
     try {
       const [metadata] = await photoFile(uid, index, key).getMetadata();
@@ -127,6 +165,7 @@ async function storeVisit({ auth, db, storage, request }) {
     }
     throw new HttpsError('failed-precondition', `Photo ${index + 1} is missing. Retry the upload.`);
   }));
+  trace('verify active shift and commit visit to Firestore');
   await db.runTransaction(async transaction => {
     const [currentProfile, state, shift, existing] = await transaction.getAll(profileRef, stateRef, shiftRef, visitRef);
     const member = currentProfile.data();
