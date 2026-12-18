@@ -50,7 +50,7 @@ function RoomCard({ profile, room, name, unread, onOpen, onSettings }: {
   </View>;
 }
 
-export default function Chat({ profile }: { profile: Profile }) {
+export default function Chat({ profile, initialRoom }: { profile: Profile; initialRoom?: { kind: 'group' | 'private'; id: string } }) {
   const [groups, setGroups] = useState<ChatGroup[] | null>(null);
   const [privateChats, setPrivateChats] = useState<PrivateChat[] | null>(null);
   const [receipts, setReceipts] = useState<Record<string, ChatReceipt>>({});
@@ -59,8 +59,8 @@ export default function Chat({ profile }: { profile: Profile }) {
   const [directoryError, setDirectoryError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [directoryRevision, setDirectoryRevision] = useState(0);
-  const [route, setRoute] = useState<Route | null>(null);
-  const [section, setSection] = useState(profile.role === 'admin' ? 'group' : 'private');
+  const [route, setRoute] = useState<Route | null>(initialRoom ?? null);
+  const [section, setSection] = useState(initialRoom?.kind ?? (profile.role === 'admin' ? 'group' : 'private'));
   const [directory, setDirectory] = useState(false);
   const [search, setSearch] = useState('');
   const [action, setAction] = useState('');

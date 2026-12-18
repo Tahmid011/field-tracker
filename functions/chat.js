@@ -147,17 +147,27 @@ async function chat({ auth, db, storage, request }) {
     if (existing.exists) return { id: message.id };
     if (kind === 'private') await requirePrivatePeer(db, members, uid, companyId, tx);
     if (kind === 'group' && roomData.archivedAt) throw new HttpsError('failed-precondition', 'This group is archived.');
+    const recipients = members.filter(recipient => recipient !== uid);
+    const eligible = kind === 'group' && recipients.length
+      ? new Set((await tx.getAll(...recipients.map(recipient => db.doc(`users/${recipient}`))))
+        .filter(record => ['employee', 'admin'].some(role => memberOf(record.data(), companyId, role)))
+        .map(record => record.id))
+      : new Set(recipients);
     const next = (sequence.get('last') ?? 0) + 1;
+    const senderName = sender.displayName || (sender.role === 'admin' ? 'Company Admin' : 'Employee');
     tx.set(sequenceRef, { last: next });
     tx.create(message, {
-      senderUid: uid, senderName: sender.displayName || (sender.role === 'admin' ? 'Company Admin' : 'Employee'),
+      senderUid: uid, senderName,
       text, sequence: next, createdAt: FieldValue.serverTimestamp(), removedAt: null,
       ...(attachment ? { attachment } : {}),
     });
-    for (const recipient of members) {
-      if (recipient === uid) continue;
+    for (const recipient of recipients) {
       const receipt = company.collection('chatReaders').doc(recipient).collection('rooms').doc(`${kind}-${roomId}`);
       tx.set(receipt, { received: FieldValue.increment(1), lastReceivedSequence: next }, { merge: true });
+      if (eligible.has(recipient)) {
+        const notification = room.collection('notificationReaders').doc(recipient).collection('items').doc(message.id);
+        tx.create(notification, { senderUid: uid, senderName, createdAt: FieldValue.serverTimestamp(), readAt: null });
+      }
     }
     return { id: message.id };
   });

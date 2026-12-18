@@ -8,7 +8,7 @@ Phase 4 adds employee store visits and company visit history. See [Pixel 7 store
 
 Phase 5 adds company notices and unread counts. See [Pixel 7 notice testing](DEVELOPMENT_SETUP.md#phase-5-notices-on-pixel-7).
 
-Phase 6 adds private employee messages, group chat, photo sharing, voice messages, and private read receipts. See [Pixel 7 chat testing](DEVELOPMENT_SETUP.md#phase-6-chat-on-pixel-7).
+Phase 6 adds private employee messages, group chat, photo sharing, voice messages, private read receipts, and in-app chat and notice notifications. See [Pixel 7 chat testing](DEVELOPMENT_SETUP.md#phase-6-chat-on-pixel-7) and [notification testing](DEVELOPMENT_SETUP.md#phase-6-stage-3-notifications-on-pixel-7).
 
 # FieldTrack — Android starter for Codex
 
@@ -37,6 +37,7 @@ Scan the QR code using **Expo Go** on an Android phone. Phone + computer should 
 - Employees can submit store visits with GPS and up to four photos during an active shift. Company admins can filter and review visit records and photos.
 - Admins can draft, publish, edit and archive company notices. Employees see published notices and track what they have read.
 - Employees can exchange private text messages with coworkers. Company admins manage group chats and can delegate group management to employees.
+- Signed-in users receive in-app chat and published notice alerts, with unread counts and notification history synced through Firestore.
 - The sample admin employee overview uses local demo data.
 - Firebase login, employee management, and attendance can all run against the Local Emulator Suite.
 

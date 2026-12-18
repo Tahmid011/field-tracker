@@ -17,9 +17,12 @@ import LiveTracking from './LiveTracking';
 import StoreVisits from './StoreVisits';
 import Notices from './Notices';
 import Chat from './Chat';
+import Notifications from './Notifications';
 import { useNotices } from '../services/notices';
+import { useNotifications } from '../services/notifications';
 import { useForegroundTracking } from '../services/useForegroundTracking';
-type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin';
+import type { FieldNotification } from '../types/notification';
+type Tab = 'Home' | 'Attendance' | 'Live Tracking' | 'Visits' | 'Notices' | 'Chat' | 'Admin' | 'Notifications';
 
 function ActionButton({ label, onPress, secondary = false, disabled = false }: {
   label: string;
@@ -51,8 +54,20 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const role = profile.role;
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
-  const noticeFeed = useNotices(profile, tab === 'Notices');
+  const [target, setTarget] = useState<FieldNotification>();
+  const noticeFeed = useNotices(profile);
+  const notificationFeed = useNotifications(profile, noticeFeed);
   const currentPerson = profile.displayName;
+
+  function navigate(next: Tab) {
+    setTarget(undefined);
+    setTab(next);
+  }
+
+  function openNotification(item: FieldNotification) {
+    setTarget(item);
+    setTab(item.kind === 'notice' ? 'Notices' : 'Chat');
+  }
 
   const tabs: Tab[] = role === 'admin'
     ? ['Home', 'Attendance', 'Live Tracking', 'Visits', 'Notices', 'Chat', 'Admin']
@@ -67,7 +82,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
           <Panel title="Quick actions">
             <ActionButton label={role === 'admin' ? 'View company attendance' : 'Open my attendance'} onPress={() => setTab('Attendance')} />
             <ActionButton label={role === 'admin' ? 'View company visits' : 'Record a store visit'} secondary onPress={() => setTab('Visits')} />
-            <ActionButton label="Open messages" secondary onPress={() => setTab('Chat')} />
+            <ActionButton label="Open messages" secondary onPress={() => navigate('Chat')} />
           </Panel>
           <Panel title="Coming in the next phases">
             <Text style={styles.bodyText}>Push notifications and voice/video calls.</Text>
@@ -86,7 +101,9 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
 
     if (tab === 'Visits' || tab === 'Chat') return null;
 
-    if (tab === 'Notices') return <Notices profile={profile} feed={noticeFeed} />;
+    if (tab === 'Notices') return <Notices profile={profile} feed={noticeFeed} initialNotice={target?.kind === 'notice' ? target.id : undefined} />;
+
+    if (tab === 'Notifications') return <Notifications profile={profile} feed={notificationFeed} onOpen={openNotification} />;
 
     return (
       <>
@@ -112,6 +129,10 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
         <Text style={styles.brand}>FIELDTRACK</Text>
         <Text style={styles.headerCaption}>Company field team management</Text>
         <View style={styles.roleRow}>
+          <Pressable onPress={() => navigate('Notifications')} accessibilityRole="button"
+            accessibilityLabel={`Notifications, ${notificationFeed.unread} unread`} style={styles.roleButton}>
+            <Text style={styles.roleButtonText}>Notifications{notificationFeed.unread ? ` (${notificationFeed.unread})` : ''}</Text>
+          </Pressable>
           <Pressable onPress={() => { tracking.stop(); logout(); }} style={styles.roleButton}><Text style={styles.roleButtonText}>{role} · Sign out</Text></Pressable>
         </View>
         {role === 'employee' && tracking.enabled &&
@@ -120,15 +141,20 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       <View style={styles.tabBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBarContent}>
           {tabs.map(item => (
-            <Pressable key={item} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.activeTab]}>
+            <Pressable key={item} onPress={() => navigate(item)} style={[styles.tab, tab === item && styles.activeTab]}>
               <Text style={[styles.tabText, tab === item && styles.activeTabText]}>{item === 'Notices' && noticeFeed.unread ? `Notices (${noticeFeed.unread})` : item}</Text>
             </Pressable>
           ))}
         </ScrollView>
       </View>
-      {tab === 'Chat' && <Chat profile={profile} />}
+      {tab !== 'Notifications' && notificationFeed.latestUnread && <Pressable accessibilityRole="button"
+        onPress={() => navigate('Notifications')} style={styles.notificationBanner}>
+        <Text numberOfLines={1} style={styles.notificationTitle} accessibilityLiveRegion="polite">{notificationFeed.latestUnread.title}</Text>
+        <Text numberOfLines={1} style={styles.notificationDetail}>{notificationFeed.latestUnread.detail} · View notifications</Text>
+      </Pressable>}
+      {tab === 'Chat' && <Chat profile={profile} initialRoom={target && target.kind !== 'notice' ? { kind: target.kind, id: target.roomId } : undefined} />}
       <ScrollView style={[styles.main, tab === 'Chat' && styles.hidden]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {role === 'employee' && <Panel title="Location sharing">
+        {role === 'employee' && tab !== 'Notifications' && <Panel title="Location sharing">
           {!tracking.enabled && <Text style={styles.bodyText}>{tracking.message}</Text>}
           {(!tracking.enabled || tab === 'Attendance') &&
             <Text style={styles.muted}>{tracking.backgroundOn
@@ -159,7 +185,7 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#0e1932', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 18 },
   brand: { fontSize: 26, color: '#ffffff', fontWeight: '900', letterSpacing: 2 },
   headerCaption: { color: '#bdc9e4', marginTop: 3, fontSize: 13 },
-  roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 16 },
+  roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 16 },
   roleButton: { borderColor: '#8394b7', borderWidth: 1, borderRadius: 9, paddingVertical: 8, paddingHorizontal: 11 },
   roleButtonText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
   tabBar: { backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#e5eaf2' },
@@ -168,6 +194,9 @@ const styles = StyleSheet.create({
   activeTab: { borderBottomWidth: 3, borderBottomColor: '#2767de' },
   tabText: { color: '#64748b', fontWeight: '600' },
   activeTabText: { color: '#2057c4' },
+  notificationBanner: { paddingHorizontal: 16, paddingVertical: 9, backgroundColor: '#e4edff', borderBottomWidth: 1, borderBottomColor: '#ccdffb' },
+  notificationTitle: { fontWeight: '800', color: '#2057c4', fontSize: 14 },
+  notificationDetail: { color: '#405777', fontSize: 12, marginTop: 2 },
   main: { flex: 1 },
   hidden: { display: 'none' },
   content: { padding: 16, paddingBottom: 40 },

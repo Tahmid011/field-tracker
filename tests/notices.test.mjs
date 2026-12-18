@@ -16,6 +16,7 @@ before(async () => {
     const db = context.firestore();
     await Promise.all([
       ['adminA', 'admin', 'a', true], ['adminB', 'admin', 'b', true],
+      ['adminCoworker', 'admin', 'a', true],
       ['employeeA', 'employee', 'a', true], ['coworker', 'employee', 'a', true],
       ['employeeB', 'employee', 'b', true], ['inactive', 'employee', 'a', false],
       ['inactiveAdmin', 'admin', 'a', false],
@@ -140,4 +141,25 @@ test('employee listener receives publication, edits and archival without re-subs
   await next('Route changed');
   await archive(ref);
   await next(null);
+});
+
+test('notice notification read state is private for fellow admins and follows publication', async () => {
+  const ref = notice('adminA', 'notification');
+  const mine = receipt('adminCoworker', 'adminCoworker', 'notification');
+  const stamp = () => ({ readAt: serverTimestamp() });
+  await setDoc(ref, draft());
+  await assertFails(setDoc(mine, stamp()));
+  await publish(ref);
+  await assertFails(setDoc(receipt('adminA', 'adminA', 'notification'), stamp()));
+  await assertFails(setDoc(receipt('adminB', 'adminB', 'notification'), stamp()));
+  await assertFails(setDoc(receipt('adminCoworker', 'employeeA', 'notification'), stamp()));
+  await setDoc(mine, stamp());
+  const first = (await getDoc(mine)).get('readAt');
+  await updateDoc(ref, { title: 'Revised notification', updatedAt: serverTimestamp() });
+  assert.ok((await getDoc(mine)).get('readAt').isEqual(first));
+  await assertFails(getDoc(receipt('adminA', 'adminCoworker', 'notification')));
+  await assertFails(getDoc(receipt('employeeA', 'adminCoworker', 'notification')));
+  await assertFails(updateDoc(mine, stamp()));
+  await archive(ref);
+  await assertFails(setDoc(receipt('employeeA', 'employeeA', 'notification'), stamp()));
 });

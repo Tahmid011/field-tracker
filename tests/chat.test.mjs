@@ -56,6 +56,8 @@ after(async () => {
 const rooms = (user, kind, company = 'a') => collection(user.db, 'companies', company, kind === 'private' ? 'privateChats' : 'chatGroups');
 const room = (user, kind, id, company = 'a') => doc(rooms(user, kind, company), id);
 const messages = (user, kind, id) => collection(room(user, kind, id), 'messages');
+const notifications = (user, kind, id, owner = user.uid, company = 'a') =>
+  collection(room(user, kind, id, company), 'notificationReaders', owner, 'items');
 const receipt = (user, kind, id, owner = user.uid) => doc(user.db, 'companies', 'a', 'chatReaders', owner, 'rooms', `${kind}-${id}`);
 const rejectCode = (user, payload, code) => assert.rejects(user.call(payload), error => error.code === `functions/${code}`);
 const open = peerUid => ({ action: 'openPrivate', peerUid });
@@ -346,4 +348,95 @@ test('voice media validates duration and ownership, and moderation or removal re
   await rejectCode(bob, { ...download, messageId: photo.data.id }, 'permission-denied');
   await rejectCode(bob, { ...payload, messageId: doc(messages(bob, 'group', id)).id }, 'permission-denied');
   assert.equal((await getDocs(messages(admin, 'group', id))).size, 2);
+});
+
+test('private notification delivery is atomic, live, recipient-only and retry safe', async () => {
+  const { alice, bob, carol, admin, other, inactive } = users;
+  const { id } = (await alice.call(open(carol.uid))).data;
+  const inbox = notifications(carol, 'private', id);
+  const live = waitForMessage(inbox);
+  const payload = outgoing('private', id, alice);
+  const results = await Promise.all([alice.call(payload), alice.call(payload)]);
+  const messageId = results[0].data.id;
+  assert.equal(results[1].data.id, messageId);
+  const record = await live;
+  assert.equal(record.senderUid, alice.uid);
+  assert.equal(record.senderName, alice.name);
+  assert.equal(record.readAt, null);
+  assert.ok(record.createdAt instanceof Timestamp);
+  assert.equal(record.text, undefined);
+  assert.equal((await getDocs(inbox)).size, 1);
+  assert.equal((await getDocs(notifications(alice, 'private', id))).size, 0);
+  for (const user of [alice, bob, admin, other, inactive]) {
+    await assertFails(getDocs(notifications(user, 'private', id, carol.uid)));
+    await assertFails(updateDoc(doc(notifications(user, 'private', id, carol.uid), messageId), { readAt: serverTimestamp() }));
+  }
+  const ref = doc(inbox, messageId);
+  await assertFails(setDoc(doc(inbox), record));
+  await assertFails(updateDoc(ref, { readAt: serverTimestamp(), senderName: 'Forged' }));
+  await assertFails(updateDoc(ref, { readAt: Timestamp.fromMillis(0) }));
+  await updateDoc(ref, { readAt: serverTimestamp() });
+  const readAt = (await getDoc(ref)).get('readAt');
+  await assertFails(updateDoc(ref, { readAt: null }));
+  await assertFails(deleteDoc(ref));
+  await alice.call(payload);
+  const reopened = notifications({ ...carol, db: env.authenticatedContext(carol.uid).firestore() }, 'private', id);
+  const history = await getDocs(reopened);
+  assert.equal(history.size, 1);
+  assert.ok(history.docs[0].get('readAt').isEqual(readAt));
+  await assertFails(getDocs(notifications(other, 'private', id, carol.uid, 'a')));
+});
+
+test('group notifications follow send-time and current membership, including media', async () => {
+  const { admin, alice, bob, carol, otherAdmin, other, inactive } = users;
+  const group = doc(rooms(admin, 'group'));
+  const { id } = group;
+  await setDoc(group, createGroup(admin));
+  await changeMember(admin, id, alice.uid, 'member');
+  await changeMember(admin, id, bob.uid, 'member');
+  await changeMember(admin, id, carol.uid, 'member');
+  const changeProfile = (user, data) => env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users', user.uid), data));
+  await changeProfile(carol, { active: false });
+  let messageId;
+  try {
+    const payload = { ...outgoing('group', id, alice, ''), attachment: { kind: 'photo', data: png } };
+    messageId = (await alice.call(payload)).data.id;
+    await alice.call(payload);
+    for (const user of [bob, admin]) {
+      const snapshot = await getDocs(notifications(user, 'group', id));
+      assert.equal(snapshot.size, 1);
+      assert.equal(snapshot.docs[0].id, messageId);
+    }
+    assert.equal((await getDocs(notifications(alice, 'group', id))).size, 0);
+    for (const user of [otherAdmin, other, inactive, carol]) await assertFails(getDocs(notifications(user, 'group', id)));
+    await assertFails(getDocs(notifications(admin, 'group', id, bob.uid)));
+    await assertFails(getDocs(notifications(alice, 'group', id, bob.uid)));
+    await env.withSecurityRulesDisabled(async context => {
+      assert.equal((await getDocs(notifications({ ...carol, db: context.firestore() }, 'group', id))).size, 0);
+    });
+  } finally {
+    await changeProfile(carol, { active: true });
+  }
+  const original = doc(notifications(bob, 'group', id), messageId);
+  await updateDoc(original, { readAt: serverTimestamp() });
+  await changeMember(admin, id, bob.uid, null);
+  await assertFails(getDoc(original));
+  await assertFails(getDocs(notifications(bob, 'group', id)));
+  await assertFails(updateDoc(original, { readAt: serverTimestamp() }));
+  const missed = (await alice.call(outgoing('group', id, alice))).data.id;
+  await changeMember(admin, id, bob.uid, 'member');
+  assert.equal((await getDoc(doc(notifications(bob, 'group', id), missed))).exists(), false);
+  assert.ok((await getDoc(original)).get('readAt') instanceof Timestamp);
+  await changeMember(otherAdmin, id, otherAdmin.uid, 'companyAdmin');
+  assert.equal((await getDocs(notifications(otherAdmin, 'group', id))).size, 0);
+  await changeProfile(carol, { companyId: 'b' });
+  try {
+    const sent = (await alice.call(outgoing('group', id, alice))).data.id;
+    await assertFails(getDocs(notifications(carol, 'group', id)));
+    await env.withSecurityRulesDisabled(async context => {
+      assert.equal((await getDoc(doc(notifications({ ...carol, db: context.firestore() }, 'group', id), sent))).exists(), false);
+    });
+  } finally {
+    await changeProfile(carol, { companyId: 'a' });
+  }
 });

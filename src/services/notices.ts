@@ -9,21 +9,19 @@ const receipts = (companyId: string, uid: string) => collection(firebase!.db, 'c
 
 export const noticeLimits = { title: 120, message: 4000 };
 
-export function useNotices(profile: Profile, visible: boolean) {
+export function useNotices(profile: Profile) {
   const [records, setRecords] = useState<Notice[] | null>(null);
   const [readIds, setReadIds] = useState<ReadonlySet<string> | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { companyId, role, uid } = profile;
-  const enabled = role === 'employee' || visible;
 
   useEffect(() => {
-    if (!enabled) return;
     setError(false);
     const source = notices(companyId);
-    const scoped = role === 'employee' ? query(source, where('status', '==', 'published')) : source;
+    const scoped = role === 'admin' ? source : query(source, where('status', '==', 'published'));
     const stopNotices = onSnapshot(scoped, { includeMetadataChanges: true }, snapshot => {
-      if (snapshot.metadata.fromCache) return;
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       const next = snapshot.docs.map(record => ({ ...record.data(), id: record.id } as Notice));
       next.sort((left, right) => {
         const date = (notice: Notice) => (notice.publishedAt ?? notice.updatedAt).toMillis();
@@ -31,13 +29,14 @@ export function useNotices(profile: Profile, visible: boolean) {
       });
       setRecords(next);
     }, () => { setRecords(null); setError(true); });
-    const stopReceipts = role === 'employee' ? onSnapshot(receipts(companyId, uid), { includeMetadataChanges: true }, snapshot => {
-      if (!snapshot.metadata.fromCache) setReadIds(new Set(snapshot.docs.map(record => record.id)));
-    }, () => { setReadIds(null); setError(true); }) : undefined;
-    return () => { stopNotices(); stopReceipts?.(); };
-  }, [companyId, role, uid, enabled, attempt]);
+    const stopReceipts = onSnapshot(receipts(companyId, uid), { includeMetadataChanges: true }, snapshot => {
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) setReadIds(new Set(snapshot.docs.map(record => record.id)));
+    }, () => { setReadIds(null); setError(true); });
+    return () => { stopNotices(); stopReceipts(); };
+  }, [companyId, role, uid, attempt]);
 
-  const unread = records && readIds && records.reduce((count, notice) => count + Number(!readIds.has(notice.id)), 0);
+  const unread = records && readIds && records.reduce((count, notice) => count +
+    Number(notice.status === 'published' && notice.authorUid !== uid && !readIds.has(notice.id)), 0);
   return { records, readIds, unread, error, retry: () => setAttempt(value => value + 1) };
 }
 

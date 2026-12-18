@@ -8,11 +8,11 @@ const emptyFields: NoticeFields = { title: '', message: '', priority: 'normal' }
 const priorities = Object.keys(noticePriorities) as NoticePriority[];
 const publicationTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' });
 
-export default function Notices({ profile, feed }: { profile: Profile; feed: ReturnType<typeof useNotices> }) {
+export default function Notices({ profile, feed, initialNotice }: { profile: Profile; feed: ReturnType<typeof useNotices>; initialNotice?: string }) {
   const admin = profile.role === 'admin';
   const [fields, setFields] = useState(emptyFields);
   const [editing, setEditing] = useState<string>();
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState<string | undefined>(initialNotice);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [feedbackAt, setFeedbackAt] = useState<string>();

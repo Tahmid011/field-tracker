@@ -13,6 +13,10 @@ service cloud.firestore {
     function chatCompanyMember(companyId) {
       return active() && member().companyId == companyId && member().role in ['employee', 'admin'];
     }
+    function markNotificationRead() {
+      return resource.data.readAt == null && request.resource.data.readAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']);
+    }
     match /companies/{companyId}/privateChats/{roomId} {
       allow read: if companyRole(companyId, 'employee') && request.auth.uid in resource.data.participants;
       allow write: if false;
@@ -27,6 +31,11 @@ service cloud.firestore {
       match /readReceipts/{uid} {
         allow read: if privateParticipant();
         allow write: if false;
+      }
+      match /notificationReaders/{uid}/items/{messageId} {
+        allow read: if privateParticipant() && request.auth.uid == uid;
+        allow update: if privateParticipant() && request.auth.uid == uid && markNotificationRead();
+        allow create, delete: if false;
       }
     }
     match /companies/{companyId}/chatGroups/{roomId} {
@@ -98,6 +107,15 @@ service cloud.firestore {
           request.resource.data.text == '' && request.resource.data.removedAt == request.time;
         allow create, delete: if false;
       }
+      match /notificationReaders/{uid}/items/{messageId} {
+        function ownGroupNotifications() {
+          return participant(get(/databases/$(database)/documents/companies/$(companyId)/chatGroups/$(roomId)).data) &&
+            request.auth.uid == uid;
+        }
+        allow read: if ownGroupNotifications();
+        allow update: if ownGroupNotifications() && markNotificationRead();
+        allow create, delete: if false;
+      }
     }
     match /companies/{companyId}/chatReaders/{uid}/rooms/{roomKey} {
       function ownChatReceipt() {
@@ -142,12 +160,16 @@ service cloud.firestore {
     }
     match /companies/{companyId}/noticeReaders/{uid}/reads/{noticeId} {
       function ownsReceipt() {
-        return companyRole(companyId, 'employee') && request.auth.uid == uid;
+        return chatCompanyMember(companyId) && request.auth.uid == uid;
+      }
+      function eligibleNotice() {
+        let notice = get(/databases/$(database)/documents/companies/$(companyId)/notices/$(noticeId)).data;
+        return notice.status == 'published' && (member().role == 'employee' || notice.authorUid != uid);
       }
       allow read: if ownsReceipt();
       allow create: if ownsReceipt() &&
         request.resource.data.keys().hasOnly(['readAt']) && request.resource.data.readAt == request.time &&
-        get(/databases/$(database)/documents/companies/$(companyId)/notices/$(noticeId)).data.status == 'published';
+        eligibleNotice();
       allow update, delete: if false;
     }
     match /users/{uid} {
