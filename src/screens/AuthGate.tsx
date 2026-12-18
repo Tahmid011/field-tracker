@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Button, SafeAreaView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Action, Brand, Card, Field } from '../ui/controls';
+import { colors, radius, space, type } from '../ui/theme';
 import { FirebaseError } from 'firebase/app';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -18,6 +20,7 @@ function connectionMessage(service: 'Auth' | 'Firestore', port: number) {
 const invalidLocalSession = new Set([
   'auth/invalid-refresh-token', 'auth/invalid-user-token', 'auth/user-token-expired', 'auth/user-disabled', 'auth/user-not-found',
 ]);
+const resetConfirmation = 'If the account is eligible, a password setup/reset email has been sent.';
 
 export default function AuthGate({ children }: { children: (profile: Profile, logout: () => void) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -113,7 +116,7 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     try {
       if (reset) {
         await sendPasswordResetEmail(firebase!.auth, email.trim());
-        setMessage('If the account is eligible, a password setup/reset email has been sent.');
+        setMessage(resetConfirmation);
       } else { await signInWithEmailAndPassword(firebase!.auth, email.trim(), password); setPassword(''); }
     } catch (error) {
       setMessage(error instanceof FirebaseError && error.code === 'auth/network-request-failed'
@@ -122,20 +125,52 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     }
     finally { setBusy(false); }
   }
-  if (profile && user) return <View style={{ flex: 1 }}>{children(profile, () => { void logout(); })}{!!message && <Text accessibilityRole="alert">{message}</Text>}</View>;
-  return <SafeAreaView style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: '#f2f5fa' }}>
-    <Text style={{ fontSize: 28, fontWeight: 'bold', marginBottom: 20 }}>FieldTrack</Text>
-    {isEmulator && <Text style={{ marginBottom: 12 }}>{firebaseStartup}</Text>}
-    {!firebase ? <Text accessibilityRole="alert">{firebaseStartupError}</Text> : loading ? <Text>{user ? 'Verifying company access...' : 'Restoring session...'}</Text> : user || sessionPending ? <>
-      <Button title="Retry verification" onPress={() => setAttempt(value => value + 1)} />
-      {user && <Button title="Sign out" onPress={() => void logout()} />}
-    </> : <>
-      <Text>Sign in with your administrator-provisioned account.</Text>
-      <TextInput accessibilityLabel="Email" placeholder="Email" autoCapitalize="none" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} style={{ padding: 14 }} />
-      <TextInput accessibilityLabel="Password" placeholder="Password" secureTextEntry autoCapitalize="none" autoComplete="current-password" value={password} onChangeText={setPassword} style={{ padding: 14 }} />
-      <Button title={busy ? 'Please wait…' : 'Sign in'} disabled={busy || !email.trim() || !password} onPress={() => void submit()} />
-      <Button title="Set or reset my password" disabled={busy || !email.trim()} onPress={() => void submit(true)} />
-    </>}
-    {!!message && <Text accessibilityRole="alert" style={{ marginTop: 16 }}>{message}</Text>}
-  </SafeAreaView>;
+  if (profile && user) return <View style={styles.screen}>
+    {children(profile, () => { void logout(); })}
+    {!!message && <Text accessibilityRole="alert" style={type.error}>{message}</Text>}
+  </View>;
+  const canSignIn = !busy && !!email.trim() && !!password;
+  const canReset = !busy && !!email.trim();
+  return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <StatusBar barStyle="dark-content" />
+    <View style={styles.form}>
+      <Brand />
+      <Card style={styles.card}>
+        {!firebase ? <Text style={type.error} accessibilityRole="alert">{firebaseStartupError}</Text> : loading ? <>
+          <ActivityIndicator color={colors.primary} size="large" />
+          <Text style={styles.center} accessibilityLiveRegion="polite">{user ? 'Verifying company access…' : 'Restoring session…'}</Text>
+        </> : user || sessionPending ? <>
+          <Text style={type.heading}>Company access</Text>
+          <Action label="Retry verification" onPress={() => setAttempt(value => value + 1)} />
+          {user && <Action secondary label="Sign out" onPress={() => void logout()} />}
+        </> : <>
+          <View style={{ gap: space.xs }}>
+            <Text accessibilityRole="header" style={type.title}>Welcome back</Text>
+            <Text style={type.body}>Sign in with your company account.</Text>
+          </View>
+          <Field label="Email" icon="mail" placeholder="name@company.com" keyboardType="email-address"
+            autoComplete="email" value={email} onChangeText={setEmail} />
+          <Field label="Password" icon="lock" placeholder="Enter your password" secureTextEntry autoComplete="current-password"
+            value={password} onChangeText={setPassword} returnKeyType="go" onSubmitEditing={() => { if (canSignIn) void submit(); }} />
+          <Action label={busy ? 'Please wait…' : 'Sign in'} disabled={!canSignIn} onPress={() => void submit()} />
+          <Pressable accessibilityRole="button" disabled={!canReset} style={styles.reset} onPress={() => void submit(true)}>
+            <Text style={[type.link, !canReset && { color: colors.muted }]}>Set or reset my password</Text>
+          </Pressable>
+        </>}
+        {!!message && <Text accessibilityRole="alert" style={[type.error, message === resetConfirmation && { color: colors.green }]}>{message}</Text>}
+      </Card>
+      {isEmulator && <Text style={styles.diagnostics}>{firebaseStartup}</Text>}
+    </View>
+  </ScrollView>;
 }
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  content: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xl,
+    paddingTop: (StatusBar.currentHeight ?? 0) + 32, paddingBottom: 48 },
+  form: { width: '100%', maxWidth: 440, alignItems: 'center', gap: space.xxl },
+  card: { width: '100%', padding: space.xl, gap: space.lg },
+  reset: { alignItems: 'center', justifyContent: 'center', minHeight: 48, marginVertical: -space.sm },
+  center: { ...type.body, textAlign: 'center' },
+  diagnostics: { ...type.caption, textAlign: 'center', borderRadius: radius.sm, padding: space.sm },
+});

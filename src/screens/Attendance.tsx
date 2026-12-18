@@ -3,6 +3,7 @@ import { AppState, Button, StyleSheet, Text, TextInput, View } from 'react-nativ
 import { attendanceDay, attendanceError, attendanceLocation, attendanceTimeZone, submitAttendance, watchAttendanceEmployees, watchOpenShift, watchShifts } from '../services/attendance';
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
+import ShiftCard from '../ui/ShiftCard';
 
 const clock = new Intl.DateTimeFormat(undefined, { timeZone: attendanceTimeZone, hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' });
 
@@ -34,7 +35,9 @@ function useShifts(profile: Profile, day: string, refresh: number) {
   return { shifts, current: confirmedDay === day, error };
 }
 
-export function EmployeeAttendance({ profile, onCheckout }: { profile: Profile; onCheckout: () => void }) {
+export function EmployeeAttendance({ profile, onCheckout, dashboard = false }: {
+  profile: Profile; onCheckout: () => void; dashboard?: boolean;
+}) {
   const [day, setDay] = useState(attendanceDay);
   const [refresh, setRefresh] = useState(0);
   const { shifts, current, error } = useShifts(profile, '', refresh);
@@ -94,27 +97,30 @@ export function EmployeeAttendance({ profile, onCheckout }: { profile: Profile; 
   }
 
   return <>
-    <View style={styles.card}>
-      <Text style={styles.heading}>Today · {day}</Text>
-      <Text>Attendance uses Bangladesh time. FieldTrack collects your location and accuracy when you tap Check in or Check out.</Text>
-      <Text>Attendance GPS readings are scheduled to expire after 30 days.</Text>
-      <Text style={styles.status}>{!ready ? 'Waiting for server attendance' : openShift ? 'Checked in' : today?.checkOutAt ? 'Checked out' : 'No check-in today'}</Text>
-      {current && today && <ShiftDetails shift={today} />}
-      <Button title="Check in" disabled={!ready || !!busy || !!openShift || !!today} onPress={() => void record('check-in')} />
-      <Button title="Check out" disabled={!ready || !!busy || !openShift} onPress={() => void record('check-out')} />
+    <View style={dashboard ? styles.dashboard : styles.card}>
+      {dashboard ? <ShiftCard ready={ready} day={day} open={!!openShift} busy={busy} record={record}
+        shift={openShift ? shifts.find(shift => shift.id === openShift) : today} /> : <>
+        <Text style={styles.heading}>Today · {day}</Text>
+        <Text>Attendance uses Bangladesh time. FieldTrack collects your location and accuracy when you tap Check in or Check out.</Text>
+        <Text>Attendance GPS readings are scheduled to expire after 30 days.</Text>
+        <Text style={styles.status}>{!ready ? 'Waiting for server attendance' : openShift ? 'Checked in' : today?.checkOutAt ? 'Checked out' : 'No check-in today'}</Text>
+        {current && today && <ShiftDetails shift={today} />}
+        <Button title="Check in" disabled={!ready || !!busy || !!openShift || !!today} onPress={() => void record('check-in')} />
+        <Button title="Check out" disabled={!ready || !!busy || !openShift} onPress={() => void record('check-out')} />
+      </>}
       {!!(busy || message) && <Text accessibilityRole="alert">{busy || message}</Text>}
       {!ready && <>
         <Text>{error || stateError ? 'Attendance could not load. Check your connection and account access.' : 'Connecting to the attendance server. Actions are available when it responds.'}</Text>
         <Button title="Refresh attendance" disabled={!!busy} onPress={() => setRefresh(value => value + 1)} />
       </>}
     </View>
-    <View style={styles.card}>
+    {!dashboard && <View style={styles.card}>
       <Text style={styles.heading}>Recent attendance</Text>
       {current && history.length === 0 && <Text>No earlier shifts recorded.</Text>}
       {current && history.map(shift => <View key={shift.id} style={styles.row}>
         <Text style={styles.status}>{shift.day}</Text><ShiftDetails shift={shift} />
       </View>)}
-    </View>
+    </View>}
   </>;
 }
 
@@ -181,6 +187,7 @@ export function CompanyAttendance({ profile }: { profile: Profile }) {
 }
 
 const styles = StyleSheet.create({
+  dashboard: { gap: 10 },
   card: { backgroundColor: 'white', borderRadius: 14, padding: 16, gap: 10, marginBottom: 14 },
   heading: { fontSize: 18, fontWeight: '800', color: '#0e1932' },
   status: { fontWeight: '700', color: '#22324b' },

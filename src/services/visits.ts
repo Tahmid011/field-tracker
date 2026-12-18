@@ -133,14 +133,15 @@ export function visitDateRange(day: string) {
   return [Timestamp.fromMillis(start), Timestamp.fromMillis(start + 86_400_000)] as const;
 }
 
-export function watchVisits(profile: Profile, employeeUid: string, day: string, count: number,
+export function watchVisits(profile: Profile, employeeUid: string, day: string, count: number | null,
   receive: (visits: StoreVisit[], current: boolean) => void, fail: () => void) {
   const constraints = [where('companyId', '==', profile.companyId)];
   const uid = profile.role === 'employee' ? profile.uid : employeeUid;
   if (uid) constraints.push(where('employeeUid', '==', uid));
   const range = day ? visitDateRange(day) : null;
   if (range) constraints.push(where('createdAt', '>=', range[0]), where('createdAt', '<', range[1]));
-  const records = query(collection(firebase!.db, 'visits'), ...constraints, orderBy('createdAt', 'desc'), limit(count));
+  const records = query(collection(firebase!.db, 'visits'), ...constraints, orderBy('createdAt', 'desc'),
+    ...(count === null ? [] : [limit(count)]));
   return onSnapshot(records, { includeMetadataChanges: true }, snapshot => {
     receive(snapshot.docs.map(record => ({ ...record.data(), id: record.id } as StoreVisit)), !snapshot.metadata.fromCache);
   }, fail);
