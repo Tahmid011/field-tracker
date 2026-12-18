@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Image, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { colors, radius, space, type } from './theme';
@@ -22,6 +22,12 @@ const icons = {
   arrow: require('../../assets/ui/arrow.png'),
   calendar: require('../../assets/ui/calendar.png'),
   check: require('../../assets/ui/check.png'),
+  search: require('../../assets/ui/search.png'),
+  plus: require('../../assets/ui/plus.png'),
+  edit: require('../../assets/ui/edit.png'),
+  chevron: require('../../assets/ui/chevron.png'),
+  camera: require('../../assets/ui/camera.png'),
+  photo: require('../../assets/ui/photo.png'),
 };
 export type IconName = keyof typeof icons;
 
@@ -40,9 +46,48 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Badge({ label, success = false }: { label: string; success?: boolean }) {
-  return <View style={[styles.badge, success && { backgroundColor: colors.greenTint }]}>
-    <Text style={[styles.badgeText, success && { color: colors.green }]}>{label}</Text>
+export function Badge({ label, success, neutral }: { label: string; success?: boolean; neutral?: boolean }) {
+  return <View style={[styles.badge, success && { backgroundColor: colors.greenTint }, neutral && { backgroundColor: colors.canvas }]}>
+    <Text style={[styles.badgeText, success && { color: colors.green }, neutral && { color: colors.muted }]}>{label}</Text>
+  </View>;
+}
+
+export function Feedback({ children, tone = 'info' }: {
+  children: string; tone?: 'loading' | 'error' | 'success' | 'info';
+}) {
+  const error = tone === 'error';
+  const success = tone === 'success';
+  return <View style={[styles.feedback, error && { backgroundColor: colors.redTint }, success && { backgroundColor: colors.greenTint }]}>
+    {tone === 'loading' && <ActivityIndicator color={colors.primary} />}
+    {success && <Icon name="check" size={18} color={colors.green} />}
+    <Text accessibilityRole={error ? 'alert' : undefined} accessibilityLiveRegion="polite"
+      style={[type.body, { flex: 1 }, error && type.error, success && { color: colors.green }]}>{children}</Text>
+  </View>;
+}
+
+export function FilterChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
+    style={[styles.chip, selected && { backgroundColor: colors.tint, borderColor: colors.primary }]}>
+    <Text style={selected ? type.link : type.label}>{label}</Text>
+  </Pressable>;
+}
+
+export function Person({ name, employeeId, children }: { name: string; employeeId?: string | null; children?: React.ReactNode }) {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  return <View style={styles.person}>
+    <View style={styles.avatar}><Text style={type.link}>{initials}</Text></View>
+    <View style={{ flex: 1 }}>
+      <Text style={type.heading}>{name}</Text>
+      <Text style={type.caption}>{employeeId ? `ID · ${employeeId}` : 'ID unavailable'}</Text>
+    </View>
+    {children}
+  </View>;
+}
+
+export function Detail({ label, value }: { label: string; value: string }) {
+  return <View style={styles.detail}>
+    <Text style={type.caption}>{label}</Text>
+    <Text selectable style={styles.value}>{value}</Text>
   </View>;
 }
 
@@ -60,13 +105,14 @@ export function Action({ label, icon, onPress, disabled, secondary }: {
   </Pressable>;
 }
 
-export function Field({ label, icon, ...input }: TextInputProps & { label: string; icon: IconName }) {
+export function Field({ label, icon, ...input }: TextInputProps & { label: string; icon?: IconName }) {
   const [focused, setFocused] = useState(false);
   return <View style={{ gap: space.sm }}>
     <Text style={type.label}>{label}</Text>
     <View style={[styles.inputRow, focused && { borderColor: colors.primary }]}>
-      <Icon name={icon} color={focused ? colors.primary : colors.muted} size={20} />
-      <TextInput {...input} style={styles.input} accessibilityLabel={label} autoCapitalize="none" autoCorrect={false}
+      {icon && <Icon name={icon} color={focused ? colors.primary : colors.muted} size={20} />}
+      <TextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} {...input}
+        style={[styles.input, input.multiline && styles.multiline, input.editable === false && { color: colors.muted }, input.style]}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         selectionColor={colors.primary} placeholderTextColor={colors.muted} />
     </View>
@@ -74,6 +120,16 @@ export function Field({ label, icon, ...input }: TextInputProps & { label: strin
 }
 
 const styles = StyleSheet.create({
+  feedback: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.tint,
+    borderRadius: radius.sm, padding: space.md },
+  person: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  avatar: { width: 42, height: 42, borderRadius: radius.pill, backgroundColor: colors.tint,
+    justifyContent: 'center', alignItems: 'center' },
+  chip: { minHeight: 48, paddingHorizontal: space.md, justifyContent: 'center', borderWidth: 1,
+    backgroundColor: colors.card, borderColor: colors.border, borderRadius: radius.pill },
+  detail: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: space.md },
+  value: { ...type.label, flexShrink: 1, textAlign: 'right' },
+  multiline: { minHeight: 88, paddingVertical: space.md, textAlignVertical: 'top' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   mark: { backgroundColor: colors.primary, width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   wordmark: { color: colors.text, fontSize: 23, fontWeight: '900', letterSpacing: -0.8 },

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Text } from 'react-native';
+import { Action, Badge, Card, Detail, Feedback, Field, Person } from '../ui/controls';
+import { type } from '../ui/theme';
 import { attendanceDay, attendanceError, attendanceLocation, attendanceTimeZone, submitAttendance, watchAttendanceEmployees, watchOpenShift, watchShifts } from '../services/attendance';
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
@@ -14,9 +16,9 @@ function duration(seconds: number) {
 
 function ShiftDetails({ shift }: { shift: AttendanceShift }) {
   return <>
-    <Text>Check-in {clock.format(shift.checkInAt.toDate())}</Text>
-    <Text>{shift.checkOutAt ? `Check-out ${clock.format(shift.checkOutAt.toDate())}` : 'Shift in progress'}</Text>
-    {shift.workedSeconds !== null && <Text>Worked {duration(shift.workedSeconds)}</Text>}
+    <Detail label="Check-in" value={clock.format(shift.checkInAt.toDate())} />
+    <Detail label="Check-out" value={shift.checkOutAt ? clock.format(shift.checkOutAt.toDate()) : 'In progress'} />
+    {shift.workedSeconds !== null && <Detail label="Worked" value={duration(shift.workedSeconds)} />}
   </>;
 }
 
@@ -35,8 +37,8 @@ function useShifts(profile: Profile, day: string, refresh: number) {
   return { shifts, current: confirmedDay === day, error };
 }
 
-export function EmployeeAttendance({ profile, onCheckout, dashboard = false }: {
-  profile: Profile; onCheckout: () => void; dashboard?: boolean;
+export function EmployeeAttendance({ profile, onCheckout, dashboard = false, children }: {
+  profile: Profile; onCheckout: () => void; dashboard?: boolean; children?: React.ReactNode;
 }) {
   const [day, setDay] = useState(attendanceDay);
   const [refresh, setRefresh] = useState(0);
@@ -97,30 +99,25 @@ export function EmployeeAttendance({ profile, onCheckout, dashboard = false }: {
   }
 
   return <>
-    <View style={dashboard ? styles.dashboard : styles.card}>
-      {dashboard ? <ShiftCard ready={ready} day={day} open={!!openShift} busy={busy} record={record}
-        shift={openShift ? shifts.find(shift => shift.id === openShift) : today} /> : <>
-        <Text style={styles.heading}>Today · {day}</Text>
-        <Text>Attendance uses Bangladesh time. FieldTrack collects your location and accuracy when you tap Check in or Check out.</Text>
-        <Text>Attendance GPS readings are scheduled to expire after 30 days.</Text>
-        <Text style={styles.status}>{!ready ? 'Waiting for server attendance' : openShift ? 'Checked in' : today?.checkOutAt ? 'Checked out' : 'No check-in today'}</Text>
-        {current && today && <ShiftDetails shift={today} />}
-        <Button title="Check in" disabled={!ready || !!busy || !!openShift || !!today} onPress={() => void record('check-in')} />
-        <Button title="Check out" disabled={!ready || !!busy || !openShift} onPress={() => void record('check-out')} />
-      </>}
-      {!!(busy || message) && <Text accessibilityRole="alert">{busy || message}</Text>}
-      {!ready && <>
-        <Text>{error || stateError ? 'Attendance could not load. Check your connection and account access.' : 'Connecting to the attendance server. Actions are available when it responds.'}</Text>
-        <Button title="Refresh attendance" disabled={!!busy} onPress={() => setRefresh(value => value + 1)} />
-      </>}
-    </View>
-    {!dashboard && <View style={styles.card}>
-      <Text style={styles.heading}>Recent attendance</Text>
-      {current && history.length === 0 && <Text>No earlier shifts recorded.</Text>}
-      {current && history.map(shift => <View key={shift.id} style={styles.row}>
-        <Text style={styles.status}>{shift.day}</Text><ShiftDetails shift={shift} />
-      </View>)}
-    </View>}
+    {!dashboard && <Text style={type.body}>Today · {day} · Bangladesh time</Text>}
+    <ShiftCard ready={ready} day={day} open={!!openShift} busy={busy} record={record}
+      shift={openShift ? shifts.find(shift => shift.id === openShift) : today} />
+    {busy ? <Feedback tone="loading">{busy}</Feedback> : !!message &&
+      <Feedback tone={message.endsWith('saved.') ? 'success' : 'error'}>{message}</Feedback>}
+    {!ready && !busy && <>
+      {error || stateError ? <Feedback tone="error">Attendance could not load. Check your connection and account access.</Feedback>
+        : <Feedback tone="loading">Connecting to the attendance server…</Feedback>}
+      <Action secondary label="Refresh attendance" onPress={() => setRefresh(value => value + 1)} />
+    </>}
+    {children}
+    {!dashboard && current && <>
+      <Text style={type.heading}>Recent attendance</Text>
+      {!history.length && <Feedback>No earlier shifts recorded.</Feedback>}
+      {history.map(shift => <Card key={shift.id}>
+        <Text style={type.heading}>{shift.day}</Text>
+        <ShiftDetails shift={shift} />
+      </Card>)}
+    </>}
   </>;
 }
 
@@ -164,33 +161,31 @@ export function CompanyAttendance({ profile }: { profile: Profile }) {
   }).filter(({ name, employee, employeeId }) =>
     [name, employee?.email, employeeId].some(value => value?.toLowerCase().includes(filter)));
   const ready = current && rosterCurrent;
-  return <View style={styles.card}>
-    <Text style={styles.heading}>Company attendance</Text>
-    <Text>Viewing {day} · Bangladesh time</Text>
-    <TextInput accessibilityLabel="Attendance date" value={draft} onChangeText={setDraft} placeholder="YYYY-MM-DD" maxLength={10} style={styles.input} />
-    <Button title="Apply date" disabled={!validDay(draft)} onPress={() => { setDay(draft); setRefresh(value => value + 1); }} />
-    <TextInput accessibilityLabel="Filter employees" value={search} onChangeText={setSearch} placeholder="Filter by name, email or employee ID" style={styles.input} />
+  return <>
+    <Card>
+      <Field label="Attendance date" icon="calendar" value={draft} onChangeText={setDraft}
+        placeholder="YYYY-MM-DD" maxLength={10} />
+      {!validDay(draft) && <Text style={type.error}>Use a valid date in YYYY-MM-DD format.</Text>}
+      <Action label="Apply date" disabled={!validDay(draft)} onPress={() => { setDay(draft); setRefresh(value => value + 1); }} />
+      <Field label="Filter employees" icon="search" value={search} onChangeText={setSearch} placeholder="Name, email or employee ID" />
+    </Card>
+    <Text style={type.label}>{day} · Bangladesh time</Text>
     {!ready && <>
-      <Text accessibilityRole="alert">{error || rosterError ? 'Company attendance could not load. Check your connection and access.' : 'Connecting to the attendance server…'}</Text>
-      <Button title="Refresh attendance" onPress={() => setRefresh(value => value + 1)} />
+      {error || rosterError ? <Feedback tone="error">Company attendance could not load. Check your connection and access.</Feedback>
+        : <Feedback tone="loading">Connecting to the attendance server…</Feedback>}
+      <Action secondary label="Refresh attendance" onPress={() => setRefresh(value => value + 1)} />
     </>}
-    {ready && matches.length === 0 && <Text>No employees match this filter.</Text>}
+    {ready && matches.length === 0 && <Feedback>No employees match this filter.</Feedback>}
     {ready && matches.map(({ uid, employee, shift, name, employeeId, department, designation }) => (
-      <View key={uid} style={styles.row}>
-        <Text style={styles.status}>{name}{employee?.active === false ? ' · Disabled' : ''}</Text>
-        <Text>Employee ID: {employeeId || 'Unavailable'}</Text>
-        {!!(department || designation) && <Text>{[department, designation].filter(Boolean).join(' · ')}</Text>}
-        {shift ? <ShiftDetails shift={shift} /> : <Text>No check-in recorded</Text>}
-      </View>
+      <Card key={uid}>
+        <Person name={name} employeeId={employeeId}>
+          <Badge success={!!shift && !shift.checkOutAt} neutral={!shift}
+            label={!shift ? 'No check-in' : shift.checkOutAt ? 'Checked out' : 'On shift'} />
+        </Person>
+        {employee?.active === false && <Text style={type.caption}>Account disabled</Text>}
+        {!!(department || designation) && <Text style={type.body}>{[department, designation].filter(Boolean).join(' · ')}</Text>}
+        {shift && <ShiftDetails shift={shift} />}
+      </Card>
     ))}
-  </View>;
+  </>;
 }
-
-const styles = StyleSheet.create({
-  dashboard: { gap: 10 },
-  card: { backgroundColor: 'white', borderRadius: 14, padding: 16, gap: 10, marginBottom: 14 },
-  heading: { fontSize: 18, fontWeight: '800', color: '#0e1932' },
-  status: { fontWeight: '700', color: '#22324b' },
-  row: { borderTopWidth: 1, borderColor: '#e6ecf4', paddingVertical: 10, gap: 4 },
-  input: { borderWidth: 1, borderColor: '#a6b4c7', borderRadius: 8, padding: 10, color: '#1b2b41' },
-});

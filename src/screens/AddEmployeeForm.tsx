@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Text } from 'react-native';
+import { Action, Card, Feedback, Field } from '../ui/controls';
+import { type } from '../ui/theme';
 import { NewEmployee } from '../types/account';
 
 const initial: NewEmployee = { displayName: '', email: '', phoneNumber: '', employeeId: '', department: '', designation: '', password: '' };
@@ -33,26 +35,20 @@ export default function AddEmployeeForm({ busy, submit, cancel, submitError }: {
     // Success and cancellation both unmount the form and discard its values.
     await submit(employee);
   }
-  return <View style={styles.form}>
-    <Text style={styles.title}>Add Employee</Text>
-    {fields.map(field => <View key={field.key}>
-      <Text>{field.label}</Text>
-      <TextInput accessibilityLabel={field.label} value={values[field.key]} editable={!busy}
-        onChangeText={value => setValues(previous => ({ ...previous, [field.key]: value }))}
-        style={styles.input} maxLength={field.maxLength} secureTextEntry={field.key === 'password'}
-        autoCapitalize={['email', 'password', 'employeeId'].includes(field.key) ? 'none' : 'words'}
-        autoCorrect={false} autoComplete="off"
-        keyboardType={field.key === 'email' ? 'email-address' : field.key === 'phoneNumber' ? 'phone-pad' : 'default'} />
-    </View>)}
-    <Text>Role: employee (assigned by the server)</Text>
-    <Text style={styles.hint}>Share the temporary password privately. Ask the employee to use “Set or reset my password” to replace it. Password replacement is not automatically enforced.</Text>
-    {!!(error || submitError) && <Text accessibilityRole="alert" style={styles.error}>{error || submitError}</Text>}
-    <Button title={busy ? 'Creating employee…' : 'Create Employee'} disabled={busy} onPress={() => void save()} />
-    <Button title="Cancel" disabled={busy} onPress={cancel} />
-  </View>;
+  return <Card>
+    <Text style={type.heading}>Add employee</Text>
+    <Text style={type.body}>All fields are required. The server assigns the employee role.</Text>
+    {fields.map(field => <Field key={field.key} label={field.label}
+      value={values[field.key]} editable={!busy} maxLength={field.maxLength}
+      onChangeText={value => setValues(previous => ({ ...previous, [field.key]: value }))}
+      secureTextEntry={field.key === 'password'}
+      autoCapitalize={['email', 'password', 'employeeId'].includes(field.key) ? 'none' : 'words'}
+      autoComplete="off"
+      keyboardType={field.key === 'email' ? 'email-address' : field.key === 'phoneNumber' ? 'phone-pad' : 'default'} />)}
+    <Text style={type.caption}>Use 12–128 characters with uppercase and lowercase letters, a number and a symbol.</Text>
+    <Text style={type.caption}>Share the temporary password privately. Ask the employee to replace it with “Set or reset my password”. FieldTrack does not enforce the change.</Text>
+    {!!(error || submitError) && <Feedback tone="error">{error || submitError}</Feedback>}
+    <Action label={busy ? 'Creating employee…' : 'Create Employee'} disabled={busy} onPress={() => void save()} />
+    <Action secondary label="Cancel" disabled={busy} onPress={cancel} />
+  </Card>;
 }
-const styles = StyleSheet.create({
-  form: { marginVertical: 16 }, title: { fontSize: 18, fontWeight: 'bold', marginBottom: 12 },
-  input: { borderWidth: 1, borderColor: '#ccd3de', borderRadius: 8, padding: 12, marginTop: 4, marginBottom: 12, color: '#17263c', backgroundColor: '#fff' },
-  hint: { marginVertical: 10, color: '#42536b' }, error: { color: '#a11', marginVertical: 8 },
-});

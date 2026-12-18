@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Icon } from '../ui/controls';
+import { colors, radius, space, type } from '../ui/theme';
 import * as ImagePicker from 'expo-image-picker';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
@@ -122,36 +124,81 @@ function EmployeeVisitForm({ profile }: { profile: Profile }) {
   }
 
   const editing = loaded && !busy && !draft;
-  return <View style={styles.panel}>
-    <Text style={styles.title}>New store visit</Text>
-    {!current && <Text>Waiting for the attendance server to confirm your shift.</Text>}
-    {current && !shiftId && <Text>Check in before submitting a store visit.</Text>}
-    {draft && <Text>An unfinished visit is saved on this device. Retry to continue.</Text>}
+  const canAdd = editing && photos.length < maxPhotos;
+  const confirmed = draft?.photoKeys.length ?? 0;
+  return <Card>
+    <View style={styles.row}>
+      <Text style={[type.heading, styles.flex]}>{draft ? 'Saved draft' : 'New store visit'}</Text>
+      <Badge label={!current ? 'Syncing' : shiftId ? 'On shift' : 'Off shift'} success={current && !!shiftId} />
+    </View>
+    {!current && <Feedback tone="loading">Waiting for the attendance server to confirm your shift.</Feedback>}
+    {current && !shiftId && <Feedback>Check in before submitting a store visit.</Feedback>}
+    {draft && !busy && <Feedback>{shiftEnded ? 'This shift ended. Discard this draft to start a new visit.'
+      : 'This unfinished visit is saved on this device. Retry to continue.'}</Feedback>}
     {([
       ['storeName', 'Store name (required)', 120],
       ['address', 'Address (required)', 240],
       ['notes', 'Notes', 1000],
-    ] as const).map(([field, label, maxLength]) => <View key={field}>
-      <Text>{label}</Text>
-      <TextInput accessibilityLabel={label} value={fields[field]} maxLength={maxLength} editable={editing}
-        onChangeText={value => setFields(previous => ({ ...previous, [field]: value }))}
-        multiline={field === 'notes'} style={styles.input} />
-    </View>)}
-    <Text>Add up to {maxPhotos} JPEG or PNG photos, maximum 5 MB each.</Text>
-    <Button title="Take photo" disabled={!editing || photos.length >= maxPhotos} onPress={() => void addPhoto('camera')} />
-    <Button title="Choose photo" disabled={!editing || photos.length >= maxPhotos} onPress={() => void addPhoto('gallery')} />
-    {photos.map((uri, index) => <View key={`${uri}:${index}`} style={styles.photo}>
-      <Image accessibilityLabel={`Photo ${index + 1}`} source={{ uri }} style={styles.image} />
-      {!draft && <Button title={`Remove photo ${index + 1}`} disabled={!editing}
-        onPress={() => setPhotos(previous => previous.filter((_, position) => position !== index))} />}
-    </View>)}
-    <Button title={draft ? 'Retry visit' : 'Submit visit with GPS'}
+    ] as const).map(([field, label, maxLength]) => <Field key={field} label={label}
+      icon={field === 'storeName' ? 'store' : field === 'address' ? 'pin' : undefined}
+      value={fields[field]} maxLength={maxLength} editable={editing} autoCapitalize="sentences"
+      onChangeText={value => setFields(previous => ({ ...previous, [field]: value }))}
+      multiline={field === 'notes'} />)}
+    <View style={styles.row}>
+      <Text style={[type.label, styles.flex]}>Store photos</Text>
+      <Text style={type.caption}>{photos.length} / {maxPhotos}</Text>
+    </View>
+    {!draft && <>
+      <Text style={type.caption}>Add 1–{maxPhotos} JPEG or PNG photos · Up to 5 MB each</Text>
+      <View style={styles.row}>
+        <View style={styles.flex}><Action secondary icon="camera" label="Take photo" disabled={!canAdd}
+          onPress={() => void addPhoto('camera')} /></View>
+        <View style={styles.flex}><Action secondary icon="photo" label="Choose photo" disabled={!canAdd}
+          onPress={() => void addPhoto('gallery')} /></View>
+      </View>
+    </>}
+    {!!photos.length && <View style={styles.gallery}>
+      {photos.map((uri, index) => <View key={`${uri}:${index}`} style={styles.photo}>
+        <PhotoPreview uri={uri} label={`Photo ${index + 1}`} />
+        {!draft && <Pressable accessibilityRole="button" accessibilityLabel={`Remove photo ${index + 1}`}
+          style={styles.remove} disabled={!editing}
+          onPress={() => setPhotos(previous => previous.filter((_, position) => position !== index))}>
+          <Text style={[type.label, { color: editing ? colors.red : colors.muted }]}>Remove</Text>
+        </Pressable>}
+      </View>)}
+    </View>}
+    {draft && photos.length > 0 && <>
+      <Text style={type.caption}>{confirmed} of {photos.length} uploads confirmed</Text>
+      <View style={styles.track} accessibilityRole="progressbar" accessibilityLabel="Confirmed photo uploads"
+        accessibilityValue={{ min: 0, max: photos.length, now: confirmed }}>
+        <View style={[styles.progress, { width: `${100 * confirmed / photos.length}%` }]} />
+      </View>
+    </>}
+    {busy ? <Feedback tone="loading">{busy}</Feedback> : !!message &&
+      <Feedback tone={message === 'Visit saved.' ? 'success' : 'error'}>{message}</Feedback>}
+    {!loaded && !!message && <Action secondary label="Reload draft" onPress={() => { setMessage(''); setAttempt(value => value + 1); }} />}
+    <Action label={draft && busy ? 'Please wait…' : draft ? 'Retry visit' : 'Submit visit with GPS'} icon="gps"
       disabled={!loaded || !!busy || shiftEnded || (!draft && (!current || !shiftId))}
       onPress={() => void save()} />
-    {draft && (!draft.location || shiftEnded) && <Button title="Discard draft" disabled={!!busy} onPress={discard} />}
-    {!loaded && !!message && <Button title="Reload draft" onPress={() => { setMessage(''); setAttempt(value => value + 1); }} />}
-    {!!(busy || message) && <Text accessibilityLiveRegion="polite">{busy || message}</Text>}
-  </View>;
+    {draft && (!draft.location || shiftEnded) && <Action secondary label="Discard draft" disabled={!!busy} onPress={discard} />}
+  </Card>;
+}
+
+function PhotoPreview({ uri, label, onError }: { uri: string; label: string; onError?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  if (unavailable) return <Text style={type.error}>{label} unavailable</Text>;
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Enlarge ${label}`} onPress={() => setExpanded(true)}>
+      <Image source={{ uri }} style={styles.image} onError={() => { setUnavailable(true); onError?.(); }} />
+    </Pressable>
+    {expanded && <Modal onRequestClose={() => setExpanded(false)}>
+      <View style={styles.preview}>
+        <Image accessibilityLabel={label} source={{ uri }} resizeMode="contain" style={styles.flex} />
+        <Action label="Close photo" onPress={() => setExpanded(false)} />
+      </View>
+    </Modal>}
+  </>;
 }
 
 function VisitPhoto({ profile, visitId, index }: { profile: Profile; visitId: string; index: number }) {
@@ -163,11 +210,12 @@ function VisitPhoto({ profile, visitId, index }: { profile: Profile; visitId: st
     catch { setStatus('Photo could not load.'); return; }
     setStatus('');
   }
+  const loading = status === 'Loading photo…';
   return <View style={styles.photo}>
-    {uri ? <Image source={{ uri }} accessibilityLabel={`Visit photo ${index + 1}`} style={styles.image}
+    {uri ? <PhotoPreview uri={uri} label={`Visit photo ${index + 1}`}
       onError={() => { setUri(''); setStatus('Photo could not display.'); }} />
-      : <Button title={`Load photo ${index + 1}`} disabled={status === 'Loading photo…'} onPress={() => void open()} />}
-    {!!status && <Text accessibilityLiveRegion="polite">{status}</Text>}
+      : <Action secondary icon="photo" label={`Load photo ${index + 1}`} disabled={loading} onPress={() => void open()} />}
+    {!!status && <Feedback tone={loading ? 'loading' : 'error'}>{status}</Feedback>}
   </View>;
 }
 
@@ -187,27 +235,44 @@ function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile
       setCurrent(confirmed);
     }, () => { setVisits([]); setError(true); });
   }, [profile, employeeUid, day, count, visible, retry]);
-  return <View style={styles.panel}>
-    <Text style={styles.title}>{profile.role === 'admin' ? 'Company visit history' : 'My visit history'}</Text>
-    {error ? <><Text>Visit history could not load.</Text><Button title="Retry history" onPress={() => setRetry(value => value + 1)} /></>
-      : !current ? <Text>{visits.length ? 'Showing saved results while connecting…' : 'Waiting for the visits server…'}</Text>
-      : !visits.length && <Text>No visits found.</Text>}
-    {visits.map(visit => <View key={visit.id} style={styles.item}>
-      <Text style={styles.title}>{visit.storeName}</Text>
-      <Text>{visitTime.format(visit.createdAt.toDate())}</Text>
-      {profile.role === 'admin' && <Text>{visit.employeeName || 'Employee'} · {visit.employeeId || visit.employeeUid}</Text>}
-      <Button title={selected === visit.id ? 'Close details' : 'View details'} onPress={() => setSelected(selected === visit.id ? '' : visit.id)} />
+  return <>
+    <Text style={type.heading}>{profile.role === 'admin' ? 'Company visit history' : 'My visit history'}</Text>
+    {error ? <>
+      <Feedback tone="error">Visit history could not load.</Feedback>
+      <Action secondary label="Retry history" onPress={() => setRetry(value => value + 1)} />
+    </> : !current ? <Feedback tone="loading">{visits.length ? 'Showing saved results while connecting…' : 'Waiting for the visits server…'}</Feedback>
+      : !visits.length && <Feedback>No visits found.</Feedback>}
+    {visits.map(visit => <Card key={visit.id}>
+      <View style={styles.row}>
+        <View style={styles.store}><Icon name="store" /></View>
+        <View style={styles.flex}>
+          <Text style={type.heading}>{visit.storeName}</Text>
+          <Text style={type.caption}>{visitTime.format(visit.createdAt.toDate())}</Text>
+        </View>
+      </View>
+      {profile.role === 'admin' && <Text style={type.label}>{visit.employeeName || 'Employee'} · {visit.employeeId || visit.employeeUid}</Text>}
+      <Text style={type.body}>{visit.address}</Text>
+      <View style={styles.row}>
+        <Icon name="photo" size={18} color={colors.muted} />
+        <Text style={[type.caption, styles.flex]}>{visit.photoTypes.length} {visit.photoTypes.length === 1 ? 'photo' : 'photos'}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === visit.id }} style={styles.details}
+          onPress={() => setSelected(selected === visit.id ? '' : visit.id)}>
+          <Text style={type.link}>{selected === visit.id ? 'Close details' : 'View details'}</Text>
+        </Pressable>
+      </View>
       {selected === visit.id && <>
-        <Text>Address: {visit.address}</Text>
-        {!!visit.notes && <Text>Notes: {visit.notes}</Text>}
-        {!!visit.department && <Text>Department: {visit.department}</Text>}
-        {!!visit.designation && <Text>Designation: {visit.designation}</Text>}
-        <Text>GPS: {visit.location.latitude.toFixed(5)}, {visit.location.longitude.toFixed(5)} · ±{Math.round(visit.location.accuracy)} m</Text>
-        {visible && visit.photoTypes.map((_, index) => <VisitPhoto key={index} profile={profile} visitId={visit.id} index={index} />)}
+        {!!visit.notes && <Text style={type.body}>{visit.notes}</Text>}
+        {!!visit.department && <Detail label="Department" value={visit.department} />}
+        {!!visit.designation && <Detail label="Designation" value={visit.designation} />}
+        <Detail label="GPS" value={`${visit.location.latitude.toFixed(5)}, ${visit.location.longitude.toFixed(5)}`} />
+        <Detail label="Accuracy" value={`±${Math.round(visit.location.accuracy)} m`} />
+        {visible && !!visit.photoTypes.length && <View style={styles.gallery}>
+          {visit.photoTypes.map((_, index) => <VisitPhoto key={index} profile={profile} visitId={visit.id} index={index} />)}
+        </View>}
       </>}
-    </View>)}
-    {visits.length === count && <Button title="Load more visits" onPress={() => setCount(value => value + pageSize)} />}
-  </View>;
+    </Card>)}
+    {visits.length === count && <Action secondary label="Load more visits" onPress={() => setCount(value => value + pageSize)} />}
+  </>;
 }
 
 export default function StoreVisits({ profile, visible }: { profile: Profile; visible: boolean }) {
@@ -224,37 +289,43 @@ export default function StoreVisits({ profile, visible }: { profile: Profile; vi
       if (current) setEmployees(records);
     }, () => setEmployeeError(true));
   }, [profile, visible]);
-  return <View style={{ display: visible ? 'flex' : 'none' }}>
-    {profile.role === 'employee' ? <EmployeeVisitForm profile={profile} /> : <View style={styles.panel}>
-      <Text style={styles.title}>Filter visits</Text>
-      {employeeError && <Text>Employee filters could not load.</Text>}
-      <ScrollView horizontal contentContainerStyle={styles.filters}>
+  return <View style={[styles.content, !visible && styles.hidden]}>
+    {profile.role === 'employee' ? <EmployeeVisitForm profile={profile} /> : <Card>
+      <Text style={type.heading}>Filter visits</Text>
+      {employeeError && <Feedback tone="error">Employee filters could not load.</Feedback>}
+      <ScrollView horizontal contentContainerStyle={styles.filters} keyboardShouldPersistTaps="handled">
         {[{ uid: '', displayName: 'All employees', employeeId: undefined }, ...employees].map(employee =>
-          <Button key={employee.uid} title={employee.employeeId ? `${employee.displayName} · ${employee.employeeId}` : employee.displayName}
-            disabled={employeeUid === employee.uid} onPress={() => setEmployeeUid(employee.uid)} />)}
+          <FilterChip key={employee.uid} label={employee.employeeId ? `${employee.displayName} · ${employee.employeeId}` : employee.displayName}
+            selected={employeeUid === employee.uid} onPress={() => setEmployeeUid(employee.uid)} />)}
       </ScrollView>
-      <Text>Visit date (Dhaka time)</Text>
-      <TextInput accessibilityLabel="Visit date" placeholder="YYYY-MM-DD" value={dateInput}
-        onChangeText={setDateInput} maxLength={10} style={styles.input} />
-      <Button title="Apply date filter" onPress={() => {
+      <Field label="Visit date (Dhaka time)" icon="calendar" accessibilityLabel="Visit date" placeholder="YYYY-MM-DD"
+        value={dateInput} onChangeText={setDateInput} maxLength={10} />
+      <Action label="Apply date filter" onPress={() => {
         const date = dateInput.trim();
         if (date && !visitDateRange(date)) { setDateError('Enter a valid date as YYYY-MM-DD.'); return; }
         setDateError('');
         setDay(date);
       }} />
-      {!!dateError && <Text accessibilityRole="alert">{dateError}</Text>}
-      {!!day && <Button title={`Clear date filter (${day})`} onPress={() => { setDay(''); setDateInput(''); setDateError(''); }} />}
-    </View>}
+      {!!dateError && <Feedback tone="error">{dateError}</Feedback>}
+      {!!day && <Action secondary label={`Clear date filter (${day})`} onPress={() => { setDay(''); setDateInput(''); setDateError(''); }} />}
+    </Card>}
     <VisitHistory key={`${employeeUid}:${day}`} profile={profile} employeeUid={employeeUid} day={day} visible={visible} />
   </View>;
 }
 
 const styles = StyleSheet.create({
-  panel: { padding: 16, backgroundColor: '#fff', borderRadius: 16, marginBottom: 14, gap: 9 },
-  title: { color: '#0e1932', fontSize: 17, fontWeight: '800' },
-  input: { borderWidth: 1, borderColor: '#d5dfec', borderRadius: 8, padding: 10, color: '#1b2b41' },
-  item: { borderTopWidth: 1, borderColor: '#d5dfec', paddingTop: 10, gap: 6 },
-  photo: { gap: 5, marginVertical: 4 },
-  image: { width: '100%', height: 210, borderRadius: 8, backgroundColor: '#f2f5fa', resizeMode: 'contain' },
-  filters: { gap: 8 },
+  content: { gap: space.lg },
+  hidden: { display: 'none' },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  filters: { gap: space.sm, paddingBottom: space.xs },
+  gallery: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: space.md },
+  photo: { width: '48%', gap: space.xs },
+  image: { width: '100%', aspectRatio: 1.3, borderRadius: radius.sm, backgroundColor: colors.canvas },
+  preview: { flex: 1, backgroundColor: colors.text, padding: space.lg, paddingVertical: 48, gap: space.lg },
+  remove: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  details: { minHeight: 48, justifyContent: 'center', paddingHorizontal: space.xs },
+  store: { backgroundColor: colors.tint, borderRadius: radius.sm, padding: space.md },
+  track: { height: 7, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: colors.border },
+  progress: { height: '100%', backgroundColor: colors.accent },
 });

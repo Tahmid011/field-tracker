@@ -33,6 +33,13 @@ function useGpsStatus(busy: string) {
 }
 
 function Duration({ shift }: { shift?: AttendanceShift }) {
+  const [, refresh] = React.useReducer(value => value + 1, 0);
+  const running = !!shift && !shift.checkOutAt;
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
+  }, [running]);
   if (!shift) return <Text style={styles.timer}>—</Text>;
   const end = shift.checkOutAt?.toMillis() ?? Date.now();
   const seconds = shift.workedSeconds ?? Math.max(0, (end - shift.checkInAt.toMillis()) / 1000);
@@ -69,7 +76,7 @@ export default function ShiftCard({ ready, day, shift, open, busy, record }: {
       onPress={() => void record(open ? 'check-out' : 'check-in')} />
     <View style={styles.gps}>
       <Icon name="gps" size={18} />
-      <Text style={[type.label, { flex: 1 }]}>{gpsStatus}</Text>
+      <Text style={[type.label, { flex: 1 }]}>GPS · {gpsStatus}</Text>
     </View>
     <Text style={type.caption}>Check-in and check-out record your GPS location and accuracy. Readings are scheduled to expire after 30 days.</Text>
   </Card>;

@@ -7,7 +7,7 @@ import { useNotifications } from '../services/notifications';
 import { useForegroundTracking } from '../services/useForegroundTracking';
 import { Action, Card, Icon } from '../ui/controls';
 import { BottomTabs, Header, type Tab } from '../ui/Navigation';
-import { colors, space, type } from '../ui/theme';
+import { colors, radius, space, type } from '../ui/theme';
 import Dashboard from './Dashboard';
 import EmployeeManagement from './EmployeeManagement';
 import { CompanyAttendance, EmployeeAttendance } from './Attendance';
@@ -17,7 +17,16 @@ import Notices from './Notices';
 import Chat from './Chat';
 import Notifications from './Notifications';
 
-function Sharing({ tracking }: { tracking: ReturnType<typeof useForegroundTracking> }) {
+function Sharing({ tracking, compact }: { tracking: ReturnType<typeof useForegroundTracking>; compact?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  if (compact && !expanded && !tracking.backgroundError) {
+    return <Pressable accessibilityRole="button" accessibilityLabel="Location sharing settings"
+      onPress={() => setExpanded(true)} style={[styles.row, styles.sharing]}>
+      <Icon name="gps" size={18} />
+      <Text style={styles.statusText}>{tracking.enabled ? 'Location sharing settings' : tracking.message}</Text>
+      <Icon name="chevron" size={18} />
+    </Pressable>;
+  }
   return <Card>
     <View style={styles.row}>
       <Icon name="gps" />
@@ -37,6 +46,7 @@ function Sharing({ tracking }: { tracking: ReturnType<typeof useForegroundTracki
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Continue to permissions', onPress: () => { void tracking.enableBackground(); } }],
       )} />}
     {!!tracking.backgroundError && <Text accessibilityRole="alert" style={type.error}>{tracking.backgroundError}</Text>}
+    {compact && !tracking.backgroundError && <Action secondary label="Close settings" onPress={() => setExpanded(false)} />}
   </Card>;
 }
 
@@ -61,7 +71,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     setTab(item.kind === 'notice' ? 'Notices' : 'Chat');
   }
 
-  const sharing = !admin && <Sharing tracking={tracking} />;
+  const sharing = !admin && <Sharing tracking={tracking} compact={tab === 'Visits'} />;
   const latest = notificationFeed.latestUnread;
 
   function renderTabContent() {
@@ -69,7 +79,8 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       case 'Home':
         return <Dashboard profile={profile} navigate={navigate} onCheckout={tracking.stop}>{sharing}</Dashboard>;
       case 'Attendance':
-        return admin ? <CompanyAttendance profile={profile} /> : <EmployeeAttendance profile={profile} onCheckout={tracking.stop} />;
+        return admin ? <CompanyAttendance profile={profile} /> :
+          <EmployeeAttendance profile={profile} onCheckout={tracking.stop}>{sharing}</EmployeeAttendance>;
       case 'Live Tracking':
         return admin && <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
       case 'Notices':
@@ -109,9 +120,9 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     <ScrollView ref={scroll} style={[styles.main, tab === 'Chat' && styles.hidden]}
       contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {tab !== 'Home' && tab !== 'Chat' && <Text accessibilityRole="header" style={type.title}>
-        {tab === 'Visits' && admin ? 'Admin visits' : tab}
+        {tab === 'Admin' ? 'Employee management' : tab === 'Visits' && admin ? 'Admin visits' : tab}
       </Text>}
-      {tab !== 'Home' && tab !== 'Notifications' && tab !== 'Chat' && sharing}
+      {(tab === 'Visits' || tab === 'Notices') && sharing}
       {renderTabContent()}
       <StoreVisits profile={profile} visible={tab === 'Visits'} />
     </ScrollView>
@@ -125,6 +136,7 @@ const styles = StyleSheet.create({
   hidden: { display: 'none' },
   content: { padding: space.lg, gap: space.lg, paddingBottom: 32 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  sharing: { minHeight: 48, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.tint },
   status: { paddingHorizontal: space.xl, paddingVertical: space.sm, backgroundColor: colors.tint },
   statusText: { ...type.caption, color: colors.pressed, flex: 1, fontWeight: '600' },
   banner: { backgroundColor: colors.card, borderBottomColor: colors.border, borderBottomWidth: 1,

@@ -1,25 +1,59 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Icon, Person } from '../ui/controls';
+import { colors, space, type } from '../ui/theme';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { firebase } from '../config/firebase';
 import { employeeErrorMessage, manageEmployee } from '../services/accounts';
 import { EmployeeAction, Profile } from '../types/account';
 import AddEmployeeForm from './AddEmployeeForm';
 
-function EmployeeRow({ employee, busy, save }: { employee: Profile; busy: boolean; save: (uid: string, name: string, active: boolean) => void }) {
+function EmployeeRow({ employee, busy, save, children }: {
+  employee: Profile; busy: boolean; save: (name: string, active: boolean) => Promise<boolean>; children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [name, setName] = useState(employee.displayName);
-  return <View style={{ borderTopWidth: 1, borderColor: '#ddd', paddingVertical: 12 }}>
-    <Text>{employee.email} — {employee.active ? 'Active' : 'Disabled'}</Text>
-    <Text>ID: {employee.employeeId ?? 'Not recorded'} · {employee.department ?? 'No department'} · {employee.designation ?? 'No designation'}</Text>
-    <Text>Phone: {employee.phoneNumber ?? 'Not recorded'}</Text>
-    <TextInput accessibilityLabel={`Name for ${employee.email}`} value={name} onChangeText={setName} maxLength={100} style={{ padding: 12 }} />
-    <Button title="Save name" disabled={busy || !name.trim()} onPress={() => save(employee.uid, name, employee.active)} />
-    <Button title={employee.active ? 'Disable access' : 'Enable access'} disabled={busy} onPress={() => save(employee.uid, name, !employee.active)} />
-  </View>;
+  async function update(active: boolean) {
+    if (await save(name, active)) setEditing(false);
+  }
+  return <Card>
+    <Person name={employee.displayName} employeeId={employee.employeeId}>
+      <Badge label={employee.active ? 'Active' : 'Disabled'} success={employee.active} neutral={!employee.active} />
+    </Person>
+    <Text style={type.body} selectable>{employee.email}</Text>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.details}
+      onPress={() => setExpanded(value => !value)}>
+      <Text style={type.link}>{expanded ? 'Hide details' : 'Employee details'}</Text>
+      <View style={expanded && styles.up}><Icon name="chevron" size={18} /></View>
+    </Pressable>
+    {expanded && <>
+      <Detail label="Phone" value={employee.phoneNumber || 'Not recorded'} />
+      <Detail label="Department" value={employee.department || 'Not recorded'} />
+      <Detail label="Designation" value={employee.designation || 'Not recorded'} />
+      {editing ? <>
+        <Field label="Full name" accessibilityLabel={`Name for ${employee.email}`} value={name}
+          onChangeText={setName} autoCapitalize="words" editable={!busy} maxLength={100} />
+        <Action label="Save name" icon="check" disabled={busy || !name.trim()} onPress={() => void update(employee.active)} />
+        <Action secondary label="Cancel" disabled={busy} onPress={() => setEditing(false)} />
+      </> : <>
+        <Action label="Edit employee" icon="edit" disabled={busy}
+          onPress={() => { setName(employee.displayName); setEditing(true); }} />
+        <Action secondary label={employee.active ? 'Disable access' : 'Enable access'} disabled={busy}
+          onPress={() => void save(employee.displayName, !employee.active)} />
+      </>}
+    </>}
+    {children}
+  </Card>;
 }
+
 export default function EmployeeManagement({ profile }: { profile: Profile }) {
   const [employees, setEmployees] = useState<Profile[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('All');
+  const [updatedUid, setUpdatedUid] = useState('');
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [message, setMessage] = useState('');
@@ -33,13 +67,20 @@ export default function EmployeeManagement({ profile }: { profile: Profile }) {
     if (pending.current) return false;
     pending.current = true;
     setBusy(true); setMessage('');
+    setUpdatedUid(data.action === 'update' ? data.uid : '');
+    setFailed(false);
     if (data.action === 'create') setCreateError('');
     try {
       await manageEmployee(data);
-      if (data.action === 'create') { setShowForm(false); setMessage(`Employee ${data.displayName} created successfully. Your admin session is unchanged. The employee can sign in with the temporary password.`); }
-      else setMessage('Employee updated.');
+      if (data.action === 'create') {
+        setShowForm(false);
+        setSearch('');
+        setFilter('All');
+        setMessage(`${data.displayName} can now sign in with the temporary password.`);
+      } else setMessage('Employee updated.');
       return true;
     } catch (error) {
+      setFailed(true);
       const detail = employeeErrorMessage(error);
       if (data.action === 'create') setCreateError(detail);
       else setMessage(detail);
@@ -47,13 +88,37 @@ export default function EmployeeManagement({ profile }: { profile: Profile }) {
     }
     finally { pending.current = false; setBusy(false); }
   }
-  return <View style={{ backgroundColor: 'white', padding: 16, borderRadius: 12 }}>
-    <Text style={{ fontSize: 20, fontWeight: 'bold' }}>Employee management</Text>
-    <Text>Firebase accounts for your company. Only employees can be created here.</Text>
-    {!showForm && <Button title="Add Employee" disabled={busy} onPress={() => { setMessage(''); setShowForm(true); }} />}
-    {showForm && <AddEmployeeForm busy={busy} submit={employee => run({ action: 'create', ...employee })} submitError={createError} cancel={() => { setShowForm(false); setCreateError(''); }} />}
-    {!!message && <Text accessibilityRole="alert">{message}</Text>}
-    {!!listMessage && <Text accessibilityRole="alert">{listMessage}</Text>}
-    {employees.map(employee => <EmployeeRow key={employee.uid} employee={employee} busy={busy} save={(uid, displayName, active) => void run({ action: 'update', uid, displayName, active })} />)}
-  </View>;
+  const term = search.trim().toLowerCase();
+  const matches = employees.filter(employee => {
+    if (filter !== 'All' && employee.active !== (filter === 'Active')) return false;
+    return [employee.displayName, employee.email, employee.employeeId, employee.department, employee.designation, employee.phoneNumber]
+      .some(value => value?.toLowerCase().includes(term));
+  });
+  const feedback = !!message && <Feedback tone={failed ? 'error' : 'success'}>{message}</Feedback>;
+  return <>
+    {showForm ? <AddEmployeeForm busy={busy} submit={employee => run({ action: 'create', ...employee })}
+      submitError={createError} cancel={() => { setShowForm(false); setCreateError(''); }} /> :
+      <Action label="Add Employee" icon="plus" disabled={busy} onPress={() => { setMessage(''); setShowForm(true); }} />}
+    <Field label="Search employees" icon="search" placeholder="Name, ID, email or department" value={search} onChangeText={setSearch} />
+    <View style={styles.filters}>
+      {['All', 'Active', 'Disabled'].map(item => <FilterChip key={item} label={item}
+        selected={filter === item} onPress={() => setFilter(item)} />)}
+    </View>
+    {!matches.some(employee => employee.uid === updatedUid) && feedback}
+    {listMessage ? <Feedback tone={listMessage.startsWith('Loading') ? 'loading' : listMessage.startsWith('Unable') ? 'error' : 'info'}>
+      {listMessage}
+    </Feedback> : <Text style={type.label}>{matches.length} of {employees.length} employees</Text>}
+    {!listMessage && !matches.length && <Feedback>No employees match these filters.</Feedback>}
+    {matches.map(employee => <EmployeeRow key={employee.uid} employee={employee} busy={busy}
+      save={(displayName, active) => run({ action: 'update', uid: employee.uid, displayName, active })}>
+      {employee.uid === updatedUid && (busy ? <Feedback tone="loading">Updating employee…</Feedback> : feedback)}
+    </EmployeeRow>)}
+  </>;
 }
+
+const styles = StyleSheet.create({
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  details: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    borderTopWidth: 1, borderColor: colors.border },
+  up: { transform: [{ rotate: '180deg' }] },
+});
