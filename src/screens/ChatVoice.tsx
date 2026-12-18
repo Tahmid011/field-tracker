@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Button, Platform, Text, View } from 'react-native';
+import { AppState, Platform, Text, View } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import type { RecordingStatus } from 'expo-audio';
 import { maxVoiceDurationMs, removeLocalChatFile } from '../services/chatMedia';
 import type { LocalChatAttachment } from '../types/chat';
 import { chatStyles as styles } from './chatStyles';
+
+import { Progress, Tool } from './ChatControls';
 
 // Load the JS binding only when the installed app has the native module.
 const audio: typeof import('expo-audio') | null =
@@ -158,11 +160,12 @@ export function VoiceRecorder({ onReady, onClose }: {
     <Text accessibilityLiveRegion="polite" style={styles.title}>{phase === 'recording'
       ? `Recording · ${voiceTime(Math.min(status.durationMillis, maxVoiceDurationMs))} / 2:00`
       : phase === 'idle' ? 'Voice message' : phase === 'stopping' ? 'Stopping recording…' : 'Preparing microphone…'}</Text>
+    {phase === 'recording' && <Progress label="Recording duration" value={status.durationMillis / maxVoiceDurationMs} />}
     {!!feedback && <Text accessibilityRole="alert" style={styles.error}>{feedback}</Text>}
     <View style={styles.row}>
-      {phase === 'idle' && <Button title="Record" onPress={() => void start()} />}
-      {phase === 'recording' && <Button title="Stop and preview" onPress={() => void finish(false)} />}
-      <Button title="Cancel recording" onPress={() => { void finish(true).finally(onClose); }} />
+      {phase === 'idle' && <Tool filled title="Record" onPress={() => void start()} />}
+      {phase === 'recording' && <Tool danger title="Stop and preview" onPress={() => void finish(false)} />}
+      <Tool title="Cancel recording" onPress={() => { void finish(true).finally(onClose); }} />
     </View>
   </View>;
 }
@@ -178,8 +181,8 @@ export function VoicePlayback({ uri, durationMs }: { uri: string; durationMs?: n
     });
     return () => subscription.remove();
   }, [player]);
-  return <View style={styles.row}>
-    <Button title={status.playing ? 'Pause' : status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration) ? 'Replay' : 'Play'}
+  return <View style={[styles.line, styles.player]}>
+    <Tool filled title={status.playing ? 'Pause' : status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration) ? 'Replay' : 'Play'}
       disabled={!status.isLoaded && !status.error} onPress={() => void (async () => {
         try {
           if (status.playing) { player.pause(); return; }
@@ -192,9 +195,12 @@ export function VoicePlayback({ uri, durationMs }: { uri: string; durationMs?: n
           if (AppState.currentState === 'active') player.play();
         } catch { setError(true); }
       })()} />
-    <Text style={styles.muted}>{status.isLoaded || status.error
-      ? `${voiceTime(status.currentTime * 1000)} / ${voiceTime(status.duration * 1000 || durationMs || 0)}`
-      : 'Loading audio…'}</Text>
-    {!!(error || status.error) && <Text accessibilityRole="alert" style={styles.error}>Voice message could not play.</Text>}
+    <View style={styles.grow}>
+      <Progress label="Playback" value={status.duration > 0 ? status.currentTime / status.duration : 0} />
+      <Text style={styles.muted}>{status.isLoaded || status.error
+        ? `${voiceTime(status.currentTime * 1000)} / ${voiceTime(status.duration * 1000 || durationMs || 0)}`
+        : 'Loading audio…'}</Text>
+      {!!(error || status.error) && <Text accessibilityRole="alert" style={styles.error}>Voice message could not play.</Text>}
+    </View>
   </View>;
 }

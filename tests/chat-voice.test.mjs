@@ -69,10 +69,11 @@ function fixture({ available = true, granted = true, permissionGate } = {}) {
   const modules = {
     react,
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { AppState: appState, Button: 'Button', Text: 'Text', View: 'View', Platform: { OS: 'android' } },
+    'react-native': { AppState: appState, Text: 'Text', View: 'View', Platform: { OS: 'android' } },
     expo: { requireOptionalNativeModule: () => available ? {} : null },
     'expo-audio': audio,
     '../services/chatMedia': { maxVoiceDurationMs: 120_000, removeLocalChatFile: uri => calls.push(['delete', uri]) },
+    './ChatControls': { Tool: 'Tool', Progress: 'Progress' },
     './chatStyles': { chatStyles: {} },
   };
   const api = {};
@@ -88,7 +89,7 @@ function fixture({ available = true, granted = true, permissionGate } = {}) {
 }
 
 function press(tree, title) {
-  if (tree?.type === 'Button' && tree.props.title === title) {
+  if (tree?.type === 'Tool' && tree.props.title === title) {
     tree.props.onPress();
     return true;
   }
