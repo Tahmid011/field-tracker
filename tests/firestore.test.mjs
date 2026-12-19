@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { before, after, test } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, getDocsFromServer, limit, startAfter, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where } from 'firebase/firestore';
 import { ref, uploadBytes, getBytes } from 'firebase/storage';
 let env;
 before(async () => {
@@ -66,6 +66,22 @@ test('attendance is company-scoped and only the backend can write it', async () 
     await assertFails(getDoc(doc(db(uid), 'attendanceLocations/point')));
   }
 });
+test('attendance report pages require an active company admin across dates', async () => {
+  const days = ['2026-12-01', '2026-12-02'];
+  await env.withSecurityRulesDisabled(async context => {
+    const server = context.firestore();
+    for (const day of days) await setDoc(doc(server, 'attendance/report-' + day),
+      { companyId: 'a', employeeUid: 'employeeA', day });
+  });
+  const history = uid => query(collection(db(uid), 'attendance'),
+    where('companyId', '==', 'a'), where('day', 'in', days), limit(1));
+  const first = await assertSucceeds(getDocsFromServer(history('adminA')));
+  const next = await assertSucceeds(getDocsFromServer(query(history('adminA'), startAfter(first.docs[0]))));
+  if (next.size !== 1 || next.docs[0].id === first.docs[0].id) throw new Error('Missing report page');
+  for (const uid of ['employeeA', 'adminB', 'disabledAdmin', null]) await assertFails(getDocsFromServer(history(uid)));
+  await assertSucceeds(getDocsFromServer(query(history('adminA'), where('employeeUid', '==', 'employeeA'))));
+});
+
 test('admins require a company-scoped query', async () => {
   await assertSucceeds(getDocs(query(collection(db('adminA'), 'users'), where('companyId', '==', 'a'), where('role', '==', 'employee'))));
   await assertSucceeds(getDoc(doc(db('adminA'), 'users', 'employeeA')));

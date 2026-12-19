@@ -6,6 +6,7 @@ import { attendanceDay, attendanceError, attendanceLocation, attendanceTimeZone,
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
 import ShiftCard from '../ui/ShiftCard';
+import AttendanceExport from './AttendanceExport';
 
 const clock = new Intl.DateTimeFormat(undefined, { timeZone: attendanceTimeZone, hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' });
 
@@ -169,6 +170,7 @@ export function CompanyAttendance({ profile }: { profile: Profile }) {
       <Action label="Apply date" disabled={!validDay(draft)} onPress={() => { setDay(draft); setRefresh(value => value + 1); }} />
       <Field label="Filter employees" icon="search" value={search} onChangeText={setSearch} placeholder="Name, email or employee ID" />
     </Card>
+    <AttendanceExport profile={profile} employees={employees} online={ready} />
     <Text style={type.label}>{day} · Bangladesh time</Text>
     {!ready && <>
       {error || rosterError ? <Feedback tone="error">Company attendance could not load. Check your connection and access.</Feedback>
