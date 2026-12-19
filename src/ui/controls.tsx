@@ -46,9 +46,13 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Badge({ label, success, neutral }: { label: string; success?: boolean; neutral?: boolean }) {
-  return <View style={[styles.badge, success && { backgroundColor: colors.greenTint }, neutral && { backgroundColor: colors.canvas }]}>
-    <Text style={[styles.badgeText, success && { color: colors.green }, neutral && { color: colors.muted }]}>{label}</Text>
+export function Badge({ label, success, neutral, danger }: {
+  label: string; success?: boolean; neutral?: boolean; danger?: boolean;
+}) {
+  const backgroundColor = danger ? colors.redTint : neutral ? colors.canvas : success ? colors.greenTint : colors.tint;
+  const color = danger ? colors.red : neutral ? colors.muted : success ? colors.green : colors.primary;
+  return <View style={[styles.badge, { backgroundColor }]}>
+    <Text style={[styles.badgeText, { color }]}>{label}</Text>
   </View>;
 }
 
@@ -65,8 +69,10 @@ export function Feedback({ children, tone = 'info' }: {
   </View>;
 }
 
-export function FilterChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
+export function FilterChip({ label, selected, onPress, disabled = false }: {
+  label: string; selected: boolean; onPress: () => void; disabled?: boolean;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
     style={[styles.chip, selected && { backgroundColor: colors.tint, borderColor: colors.primary }]}>
     <Text style={selected ? type.link : type.label}>{label}</Text>
   </Pressable>;

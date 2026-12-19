@@ -101,6 +101,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
 
   return <View style={styles.screen}>
     <Header profile={profile} unread={notificationFeed.unread} navigate={navigate}
+      settings={!admin && <Sharing tracking={tracking} compact />}
       signOut={() => { tracking.stop(); logout(); }} />
     {!admin && tracking.enabled && <View style={[styles.row, styles.status]}>
       <Icon name="gps" size={17} />

@@ -1,8 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { Button, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { markNotificationRead, type useNotifications } from '../services/notifications';
 import type { Profile } from '../types/account';
 import type { FieldNotification } from '../types/notification';
+import { Action, Badge, Card, Feedback, Icon } from '../ui/controls';
+import { colors, space, type } from '../ui/theme';
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' });
 
@@ -33,37 +35,55 @@ export default function Notifications({ profile, feed, onOpen }: {
   }
 
   return <>
-    <Text style={styles.muted}>{feed.unread} unread · In-app notifications</Text>
-    <Text style={styles.muted}>New messages and published company notices appear here while FieldTrack is open and sync when you return.</Text>
-    {feed.loading && <Text style={styles.muted}>Syncing notifications…</Text>}
-    {feed.error && <View style={styles.card}>
-      <Text accessibilityRole="alert">Some notifications could not be loaded.</Text>
-      <Button title="Retry notifications" onPress={feed.retry} />
-    </View>}
-    {!!feedback && <Text accessibilityRole="alert" style={styles.feedback}>{feedback}</Text>}
-    {!feed.loading && !feed.error && !feed.items.length && <Text style={styles.muted}>No notifications yet.</Text>}
-    {feed.items.slice(0, count).map(item => <View key={item.key} style={[styles.card, !item.read && styles.unread]}>
+    <View style={styles.row}>
+      <Text accessibilityRole="header" style={styles.heading}>In-app history</Text>
+      <Badge label={`${feed.unread} unread`} neutral={!feed.unread} />
+    </View>
+    {feed.loading && <Feedback tone="loading">Syncing notifications…</Feedback>}
+    {feed.error && <Card>
+      <Feedback tone="error">Some notifications could not be loaded.</Feedback>
+      <Action secondary label="Retry notifications" onPress={feed.retry} />
+    </Card>}
+    {!!feedback && <Feedback tone="error">{feedback}</Feedback>}
+    {!feed.loading && !feed.error && !feed.items.length && <Card style={styles.empty}>
+      <Icon name="bell" size={32} />
+      <Text style={type.heading}>No notifications yet</Text>
+      <Text style={styles.help}>Messages and company notices appear here while FieldTrack is open and sync when you return.</Text>
+    </Card>}
+    {feed.items.slice(0, count).map(item => <Card key={item.key} style={!item.read && styles.unread}>
       <View style={styles.row}>
-        <Text style={styles.title}>{item.title}</Text>
-        <Text style={item.read ? styles.muted : styles.badge}>{item.read ? 'Read' : 'Unread'}</Text>
+        <Icon name={item.kind === 'notice' ? 'notice' : 'chat'} color={item.read ? colors.muted : colors.primary} />
+        <Text style={styles.detail}>{item.detail}</Text>
+        <Badge label={item.read ? 'Read' : 'Unread'} neutral={item.read} />
       </View>
-      <Text style={styles.muted}>{item.detail}</Text>
-      <Text style={styles.muted}>{time.format(item.createdAt.toDate())}</Text>
-      <Button title={item.kind === 'notice' ? 'Open notice' : 'Open chat'} disabled={!!busy}
-        onPress={() => void read(item, true)} />
-      {!item.read && <Button title={busy === item.key ? 'Saving…' : 'Mark as read'} disabled={!!busy}
-        onPress={() => void read(item)} />}
-    </View>)}
-    {count < feed.items.length && <Button title="Show older notifications" onPress={() => setCount(value => value + 25)} />}
+      <View style={styles.message}>
+        <Text style={item.read ? styles.readTitle : type.heading}>{item.title}</Text>
+        <Text style={type.caption}>{time.format(item.createdAt.toDate())}</Text>
+      </View>
+      <View style={styles.actions}>
+        <View style={styles.action}>
+          <Action label={item.kind === 'notice' ? 'Open notice' : 'Open chat'} secondary={item.read} disabled={!!busy}
+            onPress={() => void read(item, true)} />
+        </View>
+        {!item.read && <View style={styles.action}>
+          <Action secondary label={busy === item.key ? 'Saving…' : 'Mark as read'} disabled={!!busy}
+            onPress={() => void read(item)} />
+        </View>}
+      </View>
+    </Card>)}
+    {count < feed.items.length && <Action secondary label="Show older notifications" onPress={() => setCount(value => value + 25)} />}
   </>;
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: '#fff', borderColor: '#e6ecf4', borderWidth: 1, borderRadius: 14, padding: 14, gap: 6, marginBottom: 10 },
-  unread: { borderColor: '#8eb3f6', backgroundColor: '#f7faff' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  title: { color: '#0e1932', fontSize: 16, fontWeight: '800', flex: 1 },
-  muted: { color: '#5d6e86', fontSize: 13, marginBottom: 5 },
-  badge: { color: '#2057c4', fontWeight: '800', backgroundColor: '#e4edff', padding: 5, borderRadius: 6 },
-  feedback: { color: '#9b2a25', marginBottom: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  heading: { ...type.heading, flex: 1 },
+  detail: { ...type.caption, flex: 1 },
+  empty: { alignItems: 'center', paddingVertical: space.xxl },
+  help: { ...type.body, textAlign: 'center' },
+  unread: { borderLeftWidth: 4, borderLeftColor: colors.primary },
+  message: { gap: space.xs },
+  readTitle: { ...type.heading, fontWeight: '500' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  action: { flexGrow: 1, flexBasis: 144 },
 });
