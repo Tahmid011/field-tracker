@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import { firebase } from '../config/firebase';
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
+import { confirmAttendance } from './transfers';
 
 export const attendanceTimeZone = 'Asia/Dhaka';
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: attendanceTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -61,7 +62,8 @@ export async function attendanceLocation(): Promise<AttendanceLocation> {
 
 export async function submitAttendance(action: AttendanceAction, location: AttendanceLocation, shiftId: string | null) {
   const callable = httpsCallable(firebase!.functions, 'recordAttendance', { timeout: 60000 });
-  await callable(action === 'check-out' ? { action, location, shiftId } : { action, location });
+  await confirmAttendance(action === 'check-out' ? shiftId : null,
+    () => callable(action === 'check-out' ? { action, location, shiftId } : { action, location }));
 }
 
 export function attendanceError(error: unknown): string {

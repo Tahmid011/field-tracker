@@ -8,6 +8,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { emulatorHost, firebase, firebaseMode, firebaseStartup, firebaseStartupError, isEmulator } from '../config/firebase';
 import { Profile } from '../types/account';
 import { stopBackgroundTracking } from '../services/backgroundTracking';
+import { setTransferProfile } from '../services/transfers';
 
 function connectionMessage(service: 'Auth' | 'Firestore', port: number) {
   if (isEmulator && emulatorHost === '10.0.2.2') {
@@ -38,6 +39,7 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [sessionPending, setSessionPending] = useState(true);
+  const [reconnecting, setReconnecting] = useState(false);
   useEffect(() => {
     const client = firebase;
     if (!client) return;
@@ -50,7 +52,12 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     }, 12000);
     let unsubscribeProfile = () => {};
     let previousUid: string | undefined;
+    let disposed = false;
+    let refreshFailed = false;
     const unsubscribeAuth = onAuthStateChanged(client.auth, next => {
+      refreshFailed = false;
+      setTransferProfile(null);
+      setReconnecting(false);
       if (!next || (previousUid && previousUid !== next.uid)) revokeSharing();
       previousUid = next?.uid;
       clearTimeout(verificationTimeout);
@@ -65,25 +72,33 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
       let receivedServerSnapshot = false;
       unsubscribeProfile = onSnapshot(doc(client.db, 'users', next.uid), { includeMetadataChanges: true }, snapshot => {
         // Do not authorize navigation from an offline cached membership.
-        if (client.auth.currentUser !== next || snapshot.metadata.hasPendingWrites) return;
+        if (disposed || client.auth.currentUser !== next || snapshot.metadata.hasPendingWrites) return;
         if (snapshot.metadata.fromCache) {
+          setReconnecting(true);
           if (receivedServerSnapshot) {
+            setTransferProfile(null);
             setProfile(null);
             setLoading(false);
-            setMessage(connectionMessage('Firestore', 8080));
+            setMessage('');
           }
           return;
         }
         receivedServerSnapshot = true;
+        refreshFailed = false;
+        setReconnecting(false);
         clearTimeout(verificationTimeout);
         const data = snapshot.data();
         if (data?.role !== 'employee' || data.active !== true) revokeSharing();
         if (data?.active === true && ['admin', 'employee'].includes(data.role) && typeof data.companyId === 'string' && data.companyId.trim()) {
-          setProfile({ ...data, uid: next.uid } as Profile); setMessage('');
-        } else { setProfile(null); setMessage('Company access is unavailable. Contact your administrator.'); }
+          const confirmed = { ...data, uid: next.uid } as Profile;
+          setTransferProfile(confirmed);
+          setProfile(confirmed); setMessage('');
+        } else { setTransferProfile(null); setProfile(null); setMessage('Company access is unavailable. Contact your administrator.'); }
         setLoading(false);
       }, error => {
-        if (client.auth.currentUser !== next) return;
+        if (disposed || client.auth.currentUser !== next) return;
+        setTransferProfile(null);
+        setReconnecting(false);
         if (error.code === 'permission-denied' || error.code === 'unauthenticated') revokeSharing();
         clearTimeout(verificationTimeout);
         setProfile(null);
@@ -93,12 +108,17 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
           : connectionMessage('Firestore', 8080));
       });
     });
-    let disposed = false;
     const subscription = AppState.addEventListener('change', state => {
       const current = client.auth.currentUser;
       if (state !== 'active' || !current) return;
-      void current.getIdToken(true).catch(async error => {
+      void current.getIdToken(true).then(() => {
+        if (!disposed && client.auth.currentUser === current && refreshFailed) {
+          refreshFailed = false;
+          setAttempt(value => value + 1);
+        }
+      }).catch(async error => {
         if (disposed || (client.auth.currentUser && client.auth.currentUser !== current)) return;
+        setTransferProfile(null);
         setProfile(null);
         if (error instanceof FirebaseError && invalidSession.has(error.code)) {
           revokeSharing();
@@ -110,10 +130,13 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
           }
           return;
         }
-        setMessage('Session verification failed. Sign out and try again.');
+        refreshFailed = true;
+        setReconnecting(true);
+        setMessage('Could not verify your session. Retry when connected.');
       });
     });
     return () => {
+      setTransferProfile(null);
       disposed = true;
       clearTimeout(verificationTimeout);
       unsubscribeAuth();
@@ -122,9 +145,10 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     };
   }, [attempt]);
   async function logout() {
+    setTransferProfile(null);
     revokeSharing();
     try { await signOut(firebase!.auth); setPassword(''); }
-    catch { setMessage('Sign-out failed. Please try again.'); }
+    catch { setProfile(null); setMessage('Sign-out failed. Retry verification or sign out again.'); }
   }
   async function submit(reset = false) {
     setBusy(true); setMessage('');
@@ -151,6 +175,7 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     <View style={styles.form}>
       <Brand />
       <Card style={styles.card}>
+        {reconnecting && <Text accessibilityLiveRegion="polite" style={type.link}>Offline or reconnecting · Waiting for Firebase</Text>}
         {!firebase ? <Text style={type.error} accessibilityRole="alert">{firebaseStartupError}</Text> : loading ? <>
           <ActivityIndicator color={colors.primary} size="large" />
           <Text style={styles.center} accessibilityLiveRegion="polite">{user ? 'Verifying company access…' : 'Restoring session…'}</Text>

@@ -14,13 +14,20 @@ export function useNotices(profile: Profile) {
   const [readIds, setReadIds] = useState<ReadonlySet<string> | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [boardCurrent, setBoardCurrent] = useState(false);
+  const [readsCurrent, setReadsCurrent] = useState(false);
+  const [cached, setCached] = useState(false);
   const { companyId, role, uid } = profile;
 
   useEffect(() => {
     setError(false);
+    setBoardCurrent(false);
+    setReadsCurrent(false);
     const source = notices(companyId);
     const scoped = role === 'admin' ? source : query(source, where('status', '==', 'published'));
     const stopNotices = onSnapshot(scoped, { includeMetadataChanges: true }, snapshot => {
+      setCached(snapshot.metadata.fromCache);
+      setBoardCurrent(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites);
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       const next = snapshot.docs.map(record => ({ ...record.data(), id: record.id } as Notice));
       next.sort((left, right) => {
@@ -30,6 +37,7 @@ export function useNotices(profile: Profile) {
       setRecords(next);
     }, () => { setRecords(null); setError(true); });
     const stopReceipts = onSnapshot(receipts(companyId, uid), { includeMetadataChanges: true }, snapshot => {
+      setReadsCurrent(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites);
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) setReadIds(new Set(snapshot.docs.map(record => record.id)));
     }, () => { setReadIds(null); setError(true); });
     return () => { stopNotices(); stopReceipts(); };
@@ -37,7 +45,8 @@ export function useNotices(profile: Profile) {
 
   const unread = records && readIds && records.reduce((count, notice) => count +
     Number(notice.status === 'published' && notice.authorUid !== uid && !readIds.has(notice.id)), 0);
-  return { records, readIds, unread, error, retry: () => setAttempt(value => value + 1) };
+  return { records, readIds, unread, error, cached: cached && records !== null,
+    current: boardCurrent && readsCurrent && !error, retry: () => setAttempt(value => value + 1) };
 }
 
 export async function saveNotice(profile: Profile, fields: NoticeFields, id?: string) {

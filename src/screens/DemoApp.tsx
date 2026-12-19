@@ -103,6 +103,10 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     <Header profile={profile} unread={notificationFeed.unread} navigate={navigate}
       settings={!admin && <Sharing tracking={tracking} compact />}
       signOut={() => { tracking.stop(); logout(); }} />
+    {noticeFeed.cached && <View style={[styles.row, styles.status]}>
+      <Icon name="clock" size={17} />
+      <Text accessibilityLiveRegion="polite" style={styles.statusText}>Offline or reconnecting · Showing last synced data</Text>
+    </View>}
     {!admin && tracking.enabled && <View style={[styles.row, styles.status]}>
       <Icon name="gps" size={17} />
       <Text accessibilityLiveRegion="polite" style={styles.statusText}>{tracking.message}</Text>

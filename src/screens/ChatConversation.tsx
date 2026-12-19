@@ -219,7 +219,7 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
           : pending.attachment && progress < 1 ? `Uploading… ${Math.floor(progress * 100)}%` : 'Confirming message…'}</Text>
         {busy && !!pending.attachment && <Progress label="Upload progress" value={progress} />}
         <View style={styles.row}>
-          <Tool filled title="Retry send" disabled={busy || archived || listError} onPress={send} />
+          <Tool filled title="Retry send" disabled={busy || archived || listError || !current} onPress={send} />
           <Tool danger title="Discard retry" disabled={busy} onPress={() => discard(pending)} />
         </View>
       </> : !archived && !listError && (recording ? <VoiceRecorder onClose={() => setRecording(false)} onReady={file => {

@@ -5,6 +5,7 @@ import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } f
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { attendanceLocation } from './attendance';
+import { requireTransferProfile, singleTransfer, waitForTransfer } from './transfers';
 
 export const maxPhotoBytes = 5 * 1024 * 1024;
 export const maxPhotos = 4;
@@ -13,6 +14,7 @@ const draftKey = (profile: Profile) =>
   `@fieldtrack/visit/${JSON.stringify([firebaseProjectId, firebaseMode, emulatorHost, profile.companyId, profile.uid])}`;
 
 export async function loadVisitDraft(profile: Profile): Promise<VisitDraft | null> {
+  await waitForTransfer(draftKey(profile));
   const stored = await AsyncStorage.getItem(draftKey(profile));
   return stored ? JSON.parse(stored) as VisitDraft : null;
 }
@@ -68,10 +70,17 @@ function visitCall<T>(profile: Profile, timeout = 60_000) {
 
 type UploadReceipt = { saved: true } | { saved: false; photoKey: string | null };
 
-export async function submitVisit(profile: Profile, initial: VisitDraft, retry: boolean, update: (next: VisitDraft, message: string) => void) {
+type VisitProgress = (next: VisitDraft, message: string) => void;
+
+export function submitVisit(profile: Profile, initial: VisitDraft, retry: boolean, update: VisitProgress) {
+  return singleTransfer(draftKey(profile), () => resumeVisit(profile, initial, retry, update));
+}
+
+async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean, update: VisitProgress) {
   let draft = initial;
   async function call<T>(action: 'recoverUpload' | 'upload' | 'submit', payload: object) {
     try {
+      requireTransferProfile(profile);
       // Emulator worker startup is outside the handler's execution timeout.
       return (await visitCall<T>(profile, isEmulator ? 180_000 : 60_000)({
         ...payload, action, visitId: draft.visitId, shiftId: draft.shiftId,
@@ -86,7 +95,18 @@ export async function submitVisit(profile: Profile, initial: VisitDraft, retry: 
     draft = next;
     update(next, message);
   }
-  await persist(draft, 'Preparing visit…');
+  if (retry) {
+    // Keep the most recent durable upload receipts on a remount.
+    const stored = await AsyncStorage.getItem(draftKey(profile));
+    if (!stored) throw new Error('Draft no longer available. Check visit history.');
+    const saved: VisitDraft = JSON.parse(stored);
+    if (saved.visitId !== initial.visitId) throw new Error('Draft changed. Reopen Visits.');
+    draft = saved;
+  } else {
+    if (await AsyncStorage.getItem(draftKey(profile))) throw new Error('An unfinished visit exists. Reopen Visits to resume it.');
+    await persist(draft, 'Preparing visit…');
+  }
+  requireTransferProfile(profile);
   const { photos, storeName, address, notes } = draft;
   while (draft.photoKeys.length < photos.length) {
     const index = draft.photoKeys.length;
@@ -107,6 +127,7 @@ export async function submitVisit(profile: Profile, initial: VisitDraft, retry: 
     await persist({ ...draft, photoKeys: [...draft.photoKeys, data.photoKey] }, 'Preparing visit…');
   }
   if (!draft.location) {
+    requireTransferProfile(profile);
     update(draft, 'Getting visit GPS…');
     const location = await attendanceLocation();
     if (location.accuracy < 0 || location.accuracy > 100) {

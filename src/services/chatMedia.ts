@@ -58,11 +58,13 @@ export function cacheChatMedia(id: string, data: string, contentType: string) {
   }
 }
 
-export async function uploadChatMedia(uid: string, payload: object, progress: (fraction: number) => void): Promise<{ id: string }> {
+export async function uploadChatMedia(uid: string, payload: object, progress: (fraction: number) => void,
+  checkSession?: () => void): Promise<{ id: string }> {
   const user = firebase?.auth.currentUser;
   if (!user || user.uid !== uid) throw new Error('Sign in again to send this attachment.');
   const token = await user.getIdToken();
-  if (firebase?.auth.currentUser?.uid !== uid) throw new Error('Sign in again to send this attachment.');
+  checkSession?.();
+  if (firebase?.auth.currentUser !== user) throw new Error('Sign in again to send this attachment.');
   const url = isEmulator
     ? `http://${emulatorHost}:${functionsEmulatorPort}/${firebaseProjectId}/${functionsRegion}/chat`
     : `https://${functionsRegion}-${firebaseProjectId}.cloudfunctions.net/chat`;

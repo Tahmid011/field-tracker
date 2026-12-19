@@ -9,6 +9,7 @@ import { markNoticeRead, type useNotices } from './notices';
 
 type ChatFeed = { items: ChatNotification[]; loading: boolean; error: boolean };
 type Entry = {
+  current: boolean;
   room: ChatRoom;
   records: ChatNotification[] | null;
   failed: boolean;
@@ -36,7 +37,7 @@ function watchChatNotifications(profile: Profile, receive: (feed: ChatFeed) => v
         ...item, detail: entry.room.kind === 'group' ? `Group message · ${entry.room.name}` : 'Private message',
       }))),
       loading: Object.entries(rooms).some(([kind, list]) => list === null && !failures.has(kind as ChatRoom['kind'])) ||
-        current.some(entry => entry.records === null && !entry.failed),
+        current.some(entry => !entry.current && !entry.failed),
       error: failures.size > 0 || current.some(entry => entry.failed),
     });
   }
@@ -59,10 +60,12 @@ function watchChatNotifications(profile: Profile, receive: (feed: ChatFeed) => v
         existing.room = room;
         continue;
       }
-      const entry: Entry = { room, records: null, failed: false, stop: () => {} };
+      const entry: Entry = { room, records: null, current: false, failed: false, stop: () => {} };
       entries.set(key, entry);
       entry.stop = onSnapshot(notificationItems(profile, room.kind, room.id), { includeMetadataChanges: true }, snapshot => {
-        if (disposed || entries.get(key) !== entry || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+        if (disposed || entries.get(key) !== entry) return;
+        entry.current = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites;
+        if (!entry.current) { emit(); return; }
         entry.records = snapshot.docs.filter(record => record.get('senderUid') !== profile.uid).map(record => ({
           id: record.id, key: `${key}/${record.id}`, kind: room.kind, roomId: room.id,
           title: `Message from ${record.get('senderName')}`, detail: '',
@@ -111,9 +114,10 @@ export function useNotifications(profile: Profile, notices: ReturnType<typeof us
   }
   items.sort((left, right) => right.createdAt.toMillis() - left.createdAt.toMillis() || left.key.localeCompare(right.key));
   const unread = items.filter(item => !item.read);
+  const loading = chat.loading || (!notices.error && !notices.current);
   return {
-    items, unread: unread.length, latestUnread: unread[0],
-    loading: chat.loading || (!notices.error && (!notices.records || !notices.readIds)),
+    items, unread: unread.length, latestUnread: loading ? undefined : unread[0],
+    loading,
     error: chat.error || notices.error,
     retry: () => { setAttempt(value => value + 1); notices.retry(); },
   };

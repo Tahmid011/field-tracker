@@ -6,7 +6,7 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
+import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
@@ -147,6 +147,7 @@ export function useForegroundTracking(profile: Profile) {
     const session = { uid, companyId, shiftId };
     let cancelled = false;
     let writing = false;
+    let confirmedAt: number | undefined;
     let checking = false;
     const stillSharing = () => !cancelled && sharingEnabled.current && AppState.currentState === 'active' &&
       shift.current.current && shift.current.id === session.shiftId;
@@ -187,8 +188,11 @@ export function useForegroundTracking(profile: Profile) {
         if (!stillSharing() || writing || !usableFix(fix, liveUpdateIntervalMs)) return;
         writing = true;
         try {
-          await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
-          if (!cancelled) setStatus('Sharing live location');
+          const sent = await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
+          if (!cancelled && sent !== undefined && Date.now() - sent < liveStaleAfterMs) {
+            confirmedAt = sent;
+            setStatus('Sharing live location');
+          }
         } catch {
           if (!cancelled) setStatus('Location update failed. Waiting for the next GPS reading.');
         } finally {
@@ -201,6 +205,10 @@ export function useForegroundTracking(profile: Profile) {
       }
       providerCheck = setInterval(async () => {
         if (checking || !stillSharing()) return;
+        if (confirmedAt !== undefined && Date.now() - confirmedAt >= liveStaleAfterMs) {
+          confirmedAt = undefined;
+          setStatus('Last update is stale. Waiting for a fresh GPS reading.');
+        }
         checking = true;
         try {
           if (!await Location.hasServicesEnabledAsync() || !(await Location.getForegroundPermissionsAsync()).granted) {

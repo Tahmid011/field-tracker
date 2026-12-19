@@ -20,6 +20,11 @@ export type LiveLocation = {
   expiresAt: Timestamp;
 };
 
+export function isLivePoint(point: LiveLocation, now: number) {
+  const age = now - point.updatedAt.toMillis();
+  return age >= 0 && age < liveStaleAfterMs && point.expiresAt.toMillis() > now;
+}
+
 // Keep only the last confirmed, already rounded point in memory across mode changes.
 type SentPoint = LiveShift & { latitude: number; longitude: number; accuracy: number; time: number; fixTime: number };
 let lastSent: SentPoint | undefined;
@@ -75,6 +80,7 @@ export async function publishLiveLocation(
     return true;
   }, { maxAttempts: 1 });
   if (saved && stillSharing()) lastSent = { uid, companyId, shiftId, latitude, longitude, accuracy, time, fixTime: fix.timestamp };
+  return saved && stillSharing() ? time : undefined;
 }
 
 export function watchLiveLocations(
@@ -82,6 +88,7 @@ export function watchLiveLocations(
 ) {
   const scoped = query(collection(firebase!.db, 'liveLocations'), where('companyId', '==', companyId));
   return onSnapshot(scoped, { includeMetadataChanges: true }, snapshot => {
-    receive(snapshot.docs.map(point => ({ ...point.data(), employeeUid: point.id }) as LiveLocation), !snapshot.metadata.fromCache);
+    receive(snapshot.docs.map(point => ({ ...point.data(), employeeUid: point.id }) as LiveLocation),
+      !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites);
   }, fail);
 }

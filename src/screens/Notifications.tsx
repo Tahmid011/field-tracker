@@ -39,7 +39,8 @@ export default function Notifications({ profile, feed, onOpen }: {
       <Text accessibilityRole="header" style={styles.heading}>In-app history</Text>
       <Badge label={`${feed.unread} unread`} neutral={!feed.unread} />
     </View>
-    {feed.loading && <Feedback tone="loading">Syncing notifications…</Feedback>}
+    {feed.loading && <Feedback tone="loading">{feed.items.length
+      ? 'Showing last synced notifications. Reconnecting…' : 'Syncing notifications…'}</Feedback>}
     {feed.error && <Card>
       <Feedback tone="error">Some notifications could not be loaded.</Feedback>
       <Action secondary label="Retry notifications" onPress={feed.retry} />

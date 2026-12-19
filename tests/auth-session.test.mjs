@@ -37,6 +37,7 @@ function fixture(t) {
       onSnapshot(_, options, listener, error) { receive = listener; deny = error; return () => {}; },
     },
     '../config/firebase': { firebase: { auth }, isEmulator: false },
+    '../services/transfers': { setTransferProfile(profile) { auth.verified = profile; } },
     '../services/backgroundTracking': { async stopBackgroundTracking() { stopped++; } },
     '../ui/theme': { type: {}, colors: {}, space: {}, radius: {} },
   };
@@ -63,6 +64,20 @@ test('the gate ignores cached, pending and previous-account profiles and stops s
   assert.equal(gate.stopped(), 1);
   gate.deny();
   assert.equal(gate.stopped(), 2);
+});
+
+test('disconnection locks transfers until the same listener verifies a fresh profile', t => {
+  const gate = fixture(t);
+  const receive = gate.switchTo({ uid: 'worker' });
+  const snapshot = { metadata: {}, data: () => ({ active: true, companyId: 'a', role: 'employee' }) };
+  receive(snapshot);
+  const original = gate.auth.verified;
+  assert.equal(original.uid, 'worker');
+  receive({ ...snapshot, metadata: { fromCache: true } });
+  assert.equal(gate.auth.verified, null);
+  receive(snapshot);
+  assert.notEqual(original, gate.auth.verified);
+  assert.equal(gate.auth.verified.uid, 'worker');
 });
 
 test('an expired production session stops sharing and signs out on resume', async t => {

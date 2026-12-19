@@ -91,7 +91,7 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
       const error = failure as { code?: string; message?: string; details?: { reason?: string } };
       if (error.details?.reason === 'shift-ended') setShiftEnded(true);
       const interrupted = ['functions/unavailable', 'functions/deadline-exceeded', 'functions/internal'].includes(error.code ?? '');
-      setMessage(interrupted ? `The visit request failed (${error.code}). Retry this draft.` : error.message ?? 'Could not save the visit. Retry this draft.');
+      setMessage(interrupted ? 'Visit not confirmed. Reconnect and retry this draft to resume.' : error.message ?? 'Could not save the visit. Retry this draft.');
     } finally {
       working.current = false;
       setBusy('');
@@ -174,7 +174,7 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
       <Feedback tone={message === 'Visit saved.' ? 'success' : 'error'}>{message}</Feedback>}
     {!loaded && !!message && <Action secondary label="Reload draft" onPress={() => { setMessage(''); setAttempt(value => value + 1); }} />}
     <Action label={draft && busy ? 'Please wait…' : draft ? 'Retry visit' : 'Submit visit with GPS'} icon="gps"
-      disabled={!loaded || !!busy || shiftEnded || (!draft && (!current || !shiftId))}
+      disabled={!loaded || !!busy || shiftEnded || !current || (!draft && !shiftId)}
       onPress={() => void save()} />
     {draft && (!draft.location || shiftEnded) && <Action secondary label="Discard draft" disabled={!!busy} onPress={discard} />}
   </Card>;

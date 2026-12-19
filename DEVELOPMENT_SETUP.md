@@ -162,6 +162,19 @@ Run `npx.cmd tsc --noEmit` and `npm.cmd --prefix functions test` from PowerShell
 
 Before a production rollout, apply the Firestore rules and indexes in the target project, verify that the attendance history index and the `attendanceLocations.expiresAt` TTL policy are active, and smoke-test company isolation with separate staging accounts. The TTL policy schedules each GPS document for deletion 30 days after capture. Attendance timestamps and durations use a separate collection. Local testing writes the expiry field and does not verify production TTL deletion. [Firestore TTL behavior](https://firebase.google.com/docs/firestore/ttl)
 
+## Phase 8C network recovery on Pixel 7
+
+Use existing test accounts and the installed development build. Keep the running Firebase suite and Metro available. Airplane mode on a virtual device may leave the host connection reachable. Verify that Firebase connectivity actually drops.
+
+1. Interrupt a check-in or checkout. Wait for the offline or verification message. Restore connectivity, use **Retry verification** if needed, then refresh attendance before trying again. Only a confirmed shift should appear. No attendance action is queued.
+2. Interrupt a multiple-photo submission. Return to **Visits** on the original account and tap **Retry visit**. Confirm one record, the same photos and resumed upload progress. An ambiguous upload is checked for a receipt before resending.
+3. Interrupt a text, photo or voice send. Reopen the original room after reconnecting. Use **Retry send** and verify one message and one recipient notification. Sign out and switch accounts before another retry. The other account should have no access to the pending item.
+4. Check that old notices and notifications are labeled while syncing. Compare unread counts after repeated reconnects. Verify that an old GPS point goes stale after two minutes and that reconnecting uses fresh fixes. Recheck sharing consent after verification. Checkout and logout must stop sharing.
+
+Firestore listeners handle transient reconnects. If company access cannot be confirmed, the app locks company screens until server verification. This can return the user to Home. Saved submissions require explicit retry. Requests already accepted by Firebase can finish after disconnect or logout.
+
+Phase 8C adds no persistent queue. Existing device storage holds one submitted visit draft per account and one pending message per room. Unsubmitted form edits and unsent composer text can be lost when the app unmounts. Visit photo references depend on Android retaining the original picker files. Clearing device storage or evicting cached media can prevent recovery. Encrypted durable media and draft storage require a separate security review. GPS fixes are never queued for replay.
+
 ## Pixel 7 foreground live tracking
 
 Use the local emulator suite with the current Firestore rules and Functions source. Open Android Studio's Pixel 7 virtual device and run `start-expo-emulator.bat android-studio` from PowerShell. Allow Expo Go local-network access if Android prompts for it.

@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, StyleSheet, Text, View } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Person } from '../ui/controls';
 import { space, type } from '../ui/theme';
 import { watchAttendanceEmployees } from '../services/attendance';
-import { liveStaleAfterMs, watchLiveLocations, type LiveLocation } from '../services/liveTracking';
+import { isLivePoint, watchLiveLocations, type LiveLocation } from '../services/liveTracking';
 import type { Profile } from '../types/account';
 
 function MapAction({ point }: { point: LiveLocation }) {
@@ -54,14 +54,15 @@ export default function LiveTracking({ companyId }: { companyId: string }) {
       setMessage('Live tracking could not load. Check your connection and company access.');
     });
     const timer = setInterval(() => setNow(Date.now()), 5_000);
-    return () => { stopEmployees(); stopLocations(); clearInterval(timer); };
+    const resume = AppState.addEventListener('change', () => setNow(Date.now()));
+    return () => { stopEmployees(); stopLocations(); clearInterval(timer); resume.remove(); };
   }, [companyId]);
 
   const latest = new Map(points.filter(point =>
     point.companyId === companyId && point.expiresAt.toMillis() > now).map(point => [point.employeeUid, point]));
   const roster = employees.filter(employee => employee.companyId === companyId).map(employee => {
     const point = latest.get(employee.uid);
-    const live = employee.active && current && point && now - point.updatedAt.toMillis() < liveStaleAfterMs;
+    const live = employee.active && current && point && isLivePoint(point, now);
     const status = live ? 'Live' : point ? 'Stale' : current ? 'Offline' : 'Unknown';
     return { employee, point, status };
   });

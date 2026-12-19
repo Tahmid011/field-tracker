@@ -3,7 +3,7 @@ import type { Profile } from '../types/account';
 import type { AttendanceShift } from '../types/attendance';
 import type { StoreVisit } from '../types/visit';
 import { watchAttendanceEmployees, watchShifts } from './attendance';
-import { liveStaleAfterMs, watchLiveLocations, type LiveLocation } from './liveTracking';
+import { isLivePoint, watchLiveLocations, type LiveLocation } from './liveTracking';
 import { watchVisits } from './visits';
 
 export function useAdminSummary(profile: Profile, day: string, now: number) {
@@ -33,8 +33,7 @@ export function useAdminSummary(profile: Profile, day: string, now: number) {
   }, [profile, day, attempt]);
 
   const active = employees?.filter(employee => employee.active);
-  const fresh = new Set(locations?.filter(point => point.expiresAt.toMillis() > now &&
-    now - point.updatedAt.toMillis() < liveStaleAfterMs).map(point => point.employeeUid));
+  const fresh = new Set(locations?.filter(point => isLivePoint(point, now)).map(point => point.employeeUid));
   const sharing = locations && active?.filter(employee => fresh.has(employee.uid)).length;
   const byEmployee = new Map(shifts?.map(shift => [shift.employeeUid, shift]));
   const present = active?.filter(employee => byEmployee.has(employee.uid));

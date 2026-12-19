@@ -3,6 +3,7 @@ import {
   collection, doc, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, where,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
+import { requireTransferProfile, singleTransfer, waitForTransfer } from './transfers';
 import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } from '../config/firebase';
 import { encodeChatAttachment, persistChatAttachment, removeLocalChatFile, uploadChatMedia } from './chatMedia';
 import type { Profile } from '../types/account';
@@ -164,8 +165,9 @@ async function readOutbox(key: string): Promise<PendingChatMessage | null> {
   return saved ? JSON.parse(saved) as PendingChatMessage : null;
 }
 
-export function loadPendingMessage(profile: Profile, room: ChatRoom) {
+export async function loadPendingMessage(profile: Profile, room: ChatRoom) {
   const key = outboxKey(profile, room);
+  await waitForTransfer(key);
   return changeOutbox(key, () => readOutbox(key));
 }
 
@@ -198,11 +200,18 @@ export function discardPendingMessage(profile: Profile, room: ChatRoom, id: stri
   });
 }
 
-export async function sendChatMessage(profile: Profile, room: ChatRoom, pending: PendingChatMessage, progress: (value: number) => void) {
-  const payload = { action: 'send', kind: room.kind, roomId: room.id, messageId: pending.id, text: pending.text };
-  const result = pending.attachment ? await uploadChatMedia(profile.uid, {
-    ...payload, attachment: { kind: pending.attachment.kind, data: await encodeChatAttachment(pending.attachment) },
-  }, progress) : await callChat<{ id: string }>(profile, payload);
-  if (!result.id) throw new Error('The server did not confirm this message. Retry it from this conversation.');
-  await discardPendingMessage(profile, room, pending.id);
+export function sendChatMessage(profile: Profile, room: ChatRoom, pending: PendingChatMessage, progress: (value: number) => void) {
+  const key = outboxKey(profile, room);
+  return singleTransfer(key, async () => {
+    const saved = await changeOutbox(key, () => readOutbox(key));
+    if (!saved || saved.id !== pending.id) throw new Error('The outbox changed. Reopen this conversation.');
+    requireTransferProfile(profile);
+    const payload = { action: 'send', kind: room.kind, roomId: room.id, messageId: saved.id, text: saved.text };
+    const attachment = saved.attachment && { kind: saved.attachment.kind, data: await encodeChatAttachment(saved.attachment) };
+    requireTransferProfile(profile);
+    const result = attachment ? await uploadChatMedia(profile.uid, { ...payload, attachment }, progress, () => requireTransferProfile(profile))
+      : await callChat<{ id: string }>(profile, payload);
+    if (!result.id) throw new Error('The server did not confirm this message. Retry it from this conversation.');
+    await discardPendingMessage(profile, room, saved.id);
+  });
 }

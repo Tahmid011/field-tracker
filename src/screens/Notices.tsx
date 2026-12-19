@@ -111,7 +111,8 @@ export default function Notices({ profile, feed, initialNotice }: { profile: Pro
       <Feedback tone="error">Could not load the notice board.</Feedback>
       <Action secondary label="Retry notices" onPress={feed.retry} />
     </Card>}
-    {!feed.error && !feed.records && <Feedback tone="loading">Loading notices…</Feedback>}
+    {!feed.error && !feed.current && <Feedback tone="loading">{feed.records
+      ? 'Showing last synced notices. Updating…' : 'Loading notices…'}</Feedback>}
     {!feed.error && feed.records?.length === 0 && <Card style={styles.empty}>
       <Icon name="notice" size={32} />
       <Text style={type.heading}>{admin ? 'No notices yet' : 'No published notices yet'}</Text>
