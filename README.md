@@ -1,6 +1,10 @@
-# Phase 1: Firebase access controls
+# FieldTrack production planning
 
-See [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for Console setup, first-admin provisioning, deployment, security rules and verification.
+Start with the [client handover checklist](CLIENT_HANDOVER.md), [deployment runbook](PRODUCTION_DEPLOYMENT.md), [operations plan](PRODUCTION_OPERATIONS.md) and [Android release checklist](ANDROID_RELEASE.md). Production remains on hold. The early phase notes below describe historical development milestones.
+
+## Phase 1: Firebase access controls
+
+See [FIREBASE_SETUP.md](FIREBASE_SETUP.md) for historical Phase 1 setup and verification.
 
 Phase 2 adds Firebase-backed GPS attendance. See [Android attendance testing](DEVELOPMENT_SETUP.md#phase-2-attendance-on-android-studio).
 

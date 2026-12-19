@@ -1,5 +1,7 @@
 # FieldTrack Phase 1 setup
 
+> **Historical reference only.** The project examples, deployment commands and feature descriptions below predate the current backend. Do not use them for a client release. Follow the [production runbook](PRODUCTION_DEPLOYMENT.md) and [approval checklist](CLIENT_HANDOVER.md).
+
 Phase 1 adds real email/password login, persistent Android sessions, server-owned roles, company-scoped employee management (create, rename, disable/enable), and sign-out. Add Employee collects full name, email, phone number, employee ID, department, designation, and a temporary password. Attendance, photos, GPS readings, notices, groups, chat and sample dashboard activity remain local demonstrations. No activity or photo is uploaded. Signing out clears those in-memory demonstrations.
 
 ## 1. Firebase Console
