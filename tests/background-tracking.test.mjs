@@ -89,16 +89,33 @@ test('Expo Go skips the native task and leaves foreground sharing available', as
   assert.equal(await api.supportsBackgroundTracking(), false);
 });
 
-test('repeated starts reuse one native task and keep minute updates even when stationary', async () => {
+test('repeated starts reuse one native task and keep five-minute updates even when stationary', async () => {
   const { api, state, writes, deliver, options } = fixture();
   const start = () => api.startBackgroundTracking(shift, () => true);
   assert.deepEqual(await Promise.all([start(), start()]), [true, true]);
-  assert.equal(options().timeInterval, 60_000);
-  for (let i = 0; i < 60; i++) {
+  assert.equal(options().timeInterval, 300_000);
+  for (let i = 0; i < 12; i++) {
     await deliver();
     state.now += options().timeInterval;
   }
-  assert.equal(writes.length, 60);
+  assert.equal(writes.length, 12);
+});
+
+test('hour of moving background fixes survives alternating network delays and permission loss during verification', async () => {
+  const { api, state, writes, deliver, fix } = fixture();
+  await api.startBackgroundTracking(shift, () => true);
+  const start = state.now;
+  for (let i = 0; i < 12; i++) {
+    const timestamp = start + i * 300_000;
+    state.now = timestamp + (i % 2 ? 0 : 15_000);
+    await deliver([fix(timestamp, 23 + i / 100)]);
+  }
+  assert.equal(writes.length, 12);
+  state.now += 300_000;
+  state.beforeShiftRead = () => { state.permission = false; };
+  await deliver();
+  assert.equal(state.started, false);
+  assert.equal(writes.length, 12);
 });
 
 test('mode handoff, stale batches and callback jitter preserve fresh updates', async () => {
@@ -107,11 +124,11 @@ test('mode handoff, stale batches and callback jitter preserve fresh updates', a
   await api.startBackgroundTracking(shift, () => true);
   await deliver();
   assert.equal(writes.length, 1);
-  state.now += 59_500;
+  state.now += 299_500;
   await deliver([fix(state.now - 61_000, 22)]);
   await deliver([fix(state.now - 100, 24), fix(state.now, 95)]);
   assert.deepEqual(writes.map(point => point[3]), [23, 24]);
-  state.now += 60_000;
+  state.now += 10_000;
   state.suspended = true;
   await deliver([]);
   assert.equal(state.started, false);
@@ -125,7 +142,7 @@ test('background registration has a persistent notification and publishes only t
   await deliver();
   await deliver();
   assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23, 90, 80]]);
-  state.now += 60_000;
+  state.now += 300_000;
   await deliver();
   assert.equal(writes.length, 2);
 });
@@ -137,8 +154,10 @@ test('offline fixes are discarded and fresh fixes can publish after reconnection
   await deliver();
   assert.equal(writes.length, 0);
   assert.equal(state.started, true);
-  state.now += 60_000;
   state.online = true;
+  await deliver();
+  assert.equal(writes.length, 0);
+  state.now += 300_000;
   await deliver();
   assert.equal(writes.length, 1);
 });
@@ -150,7 +169,7 @@ test('a foreground write just before switching modes does not stop background sh
   await deliver();
   assert.equal(state.started, true);
   assert.equal(writes.length, 0);
-  state.now += 60_000;
+  state.now += 300_000;
   state.throttled = false;
   await deliver();
   assert.equal(writes.length, 1);

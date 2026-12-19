@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Icon } from '../ui/controls';
 import { colors, radius, space, type } from '../ui/theme';
-import * as ImagePicker from 'expo-image-picker';
+import { pickPhoto, removePhoto } from '../services/photos';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { watchAttendanceEmployees } from '../services/attendance';
 import {
-  clearVisitDraft, createVisitDraft, loadVisitDraft, loadVisitPhoto, maxPhotoBytes, maxPhotos,
-  submitVisit, visitDateRange, visitPhotoData, watchVisits,
+  clearVisitDraft, createVisitDraft, loadVisitDraft, loadVisitPhoto, maxPhotos,
+  submitVisit, visitDateRange, watchVisits,
 } from '../services/visits';
 
 const emptyFields: VisitFields = { storeName: '', address: '', notes: '' };
@@ -45,24 +45,14 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
     return () => { mounted = false; };
   }, [profile, attempt]);
 
-  async function addPhoto(source: 'camera' | 'gallery') {
+  async function addPhoto(source: 'camera' | 'gallery' | 'crop') {
     if (working.current || photos.length >= maxPhotos) return;
     working.current = true;
     setBusy('Opening photos…');
     setMessage('');
     try {
-      if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-        throw new Error('Allow camera access to take a store photo.');
-      }
-      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7 };
-      const result = source === 'camera'
-        ? await ImagePicker.launchCameraAsync(options)
-        : await ImagePicker.launchImageLibraryAsync(options);
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      if ((asset.fileSize ?? 0) > maxPhotoBytes) throw new Error('Each photo must be 5 MB or smaller.');
-      await visitPhotoData(asset.uri);
-      setPhotos(previous => [...previous, asset.uri]);
+      const uri = await pickPhoto(source === 'camera', source === 'crop');
+      if (uri) setPhotos(previous => [...previous, uri]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not open the photo.');
     } finally {
@@ -80,6 +70,7 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
       const pending = draft ?? createVisitDraft(fields, photos, shiftId!);
       await submitVisit(profile, pending, !!draft, (next, progress) => {
         setDraft(next);
+        setPhotos(next.photos);
         setBusy(progress);
       });
       setDraft(null);
@@ -145,20 +136,21 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
       <Text style={type.caption}>{photos.length} / {maxPhotos}</Text>
     </View>
     {!draft && <>
-      <Text style={type.caption}>Add 1–{maxPhotos} JPEG or PNG photos · Up to 5 MB each</Text>
+      <Text style={type.caption}>Add up to {maxPhotos} photos. Optimized under 500 KB each. Tap to check labels. Crop or retake if unclear.</Text>
       <View style={styles.row}>
         <View style={styles.flex}><Action secondary icon="camera" label="Take photo" disabled={!canAdd}
           onPress={() => void addPhoto('camera')} /></View>
         <View style={styles.flex}><Action secondary icon="photo" label="Choose photo" disabled={!canAdd}
           onPress={() => void addPhoto('gallery')} /></View>
       </View>
+      <Action secondary label="Crop from gallery" disabled={!canAdd} onPress={() => void addPhoto('crop')} />
     </>}
     {!!photos.length && <View style={styles.gallery}>
       {photos.map((uri, index) => <View key={`${uri}:${index}`} style={styles.photo}>
         <PhotoPreview uri={uri} label={`Photo ${index + 1}`} />
         {!draft && <Pressable accessibilityRole="button" accessibilityLabel={`Remove photo ${index + 1}`}
           style={styles.remove} disabled={!editing}
-          onPress={() => setPhotos(previous => previous.filter((_, position) => position !== index))}>
+          onPress={() => { removePhoto(uri); setPhotos(previous => previous.filter((_, position) => position !== index)); }}>
           <Text style={[type.label, { color: editing ? colors.red : colors.muted }]}>Remove</Text>
         </Pressable>}
       </View>)}

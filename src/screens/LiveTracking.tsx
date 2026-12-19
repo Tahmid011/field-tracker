@@ -3,7 +3,7 @@ import { AppState, Linking, StyleSheet, Text, View } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Person } from '../ui/controls';
 import { space, type } from '../ui/theme';
 import { watchAttendanceEmployees } from '../services/attendance';
-import { isLivePoint, watchLiveLocations, type LiveLocation } from '../services/liveTracking';
+import { isLivePoint, liveStaleAfterMs, liveUpdateIntervalMs, watchLiveLocations, type LiveLocation } from '../services/liveTracking';
 import type { Profile } from '../types/account';
 
 function MapAction({ point }: { point: LiveLocation }) {
@@ -77,7 +77,7 @@ export default function LiveTracking({ companyId }: { companyId: string }) {
     {rosterStatus === 'ready' && <>
       <Card>
         <Text style={type.heading}>{current ? `${roster.filter(item => item.status === 'Live').length} of ${roster.length} live` : 'Last confirmed locations'}</Text>
-        <Text style={type.caption}>Live points are less than two minutes old. Stale points show the last known location. Offline means there’s no current GPS report.</Text>
+        <Text style={type.caption}>Updates target every {liveUpdateIntervalMs / 60_000} minutes. Points are stale after {liveStaleAfterMs / 60_000} minutes or while disconnected. Offline means there’s no current GPS report.</Text>
         <Field label="Find employee" icon="search" placeholder="Name or employee ID" value={search} onChangeText={setSearch} />
         <View style={styles.filters}>
           {['All', 'Live', 'Stale', 'Offline'].map(item => <FilterChip key={item}
@@ -91,7 +91,7 @@ export default function LiveTracking({ companyId }: { companyId: string }) {
         </Person>
         {!employee.active && <Text style={type.caption}>Account disabled</Text>}
         {point ? <>
-          <Detail label="Last update" value={point.updatedAt.toDate().toLocaleString()} />
+          <Detail label="Last update" value={point.updatedAt.toDate().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })} />
           <Detail label="Coordinates" value={`${point.latitude.toFixed(3)}, ${point.longitude.toFixed(3)}`} />
           <Detail label="Accuracy" value={`±${Math.round(point.accuracy)} m`} />
           <MapAction point={point} />

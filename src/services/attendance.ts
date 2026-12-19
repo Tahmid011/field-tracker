@@ -45,7 +45,7 @@ export async function attendanceLocation(): Promise<AttendanceLocation> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const { coords } = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error('GPS timed out')), 20000);
       }),

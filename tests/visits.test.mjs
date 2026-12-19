@@ -76,7 +76,7 @@ test('visit requires an open shift, validates photos, and finalizes once across 
     await setDoc(doc(context.firestore(), 'attendance', shiftId), { companyId: 'alpha', employeeUid: uid, checkOutAt: null });
   });
   await rejected(call, upload(0, 'bm90IGFuIGltYWdl'), 'invalid-argument');
-  await rejected(call, upload(0, Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64')), 'invalid-argument');
+  await rejected(call, upload(0, Buffer.concat([Buffer.from(png, 'base64'), Buffer.alloc(500_000 - Buffer.from(png, 'base64').length)]).toString('base64')), 'invalid-argument');
   await rejected(call, upload(4), 'invalid-argument');
   await rejected(call, submit({ address: ' ' }), 'invalid-argument');
   await rejected(call, submit({ location: { latitude: 91, longitude: 0, accuracy: 5 } }), 'invalid-argument');

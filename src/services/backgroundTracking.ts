@@ -20,8 +20,8 @@ const environment = JSON.stringify([firebaseProjectId, firebaseMode, emulatorHos
 let nativeOperation: Promise<unknown> = Promise.resolve();
 let revision = 0;
 let revoked = false;
-let lastAttempt = 0;
 let sending = false;
+let lastFixTime = 0;
 
 function serialize<T>(operation: () => Promise<T>): Promise<T> {
   const result = nativeOperation.then(operation);
@@ -38,7 +38,7 @@ async function readConsent(): Promise<LiveShift | null> {
   if (!value) return null;
   try {
     const session = JSON.parse(value);
-    return session?.environment === environment && ['uid', 'companyId', 'shiftId'].every(key =>
+    return session?.environment === environment && session.interval === backgroundIntervalMs && ['uid', 'companyId', 'shiftId'].every(key =>
       typeof session[key] === 'string' && session[key].length > 0) ? session : null;
   } catch {
     return null;
@@ -89,7 +89,7 @@ async function clearRegistration() {
 export function stopBackgroundTracking() {
   revision++;
   revoked = true;
-  lastAttempt = 0;
+  lastFixTime = 0;
   clearLivePoint();
   return serialize(async () => {
     if (await supportsBackgroundTracking()) await clearRegistration();
@@ -127,14 +127,14 @@ export function startBackgroundTracking(session: LiveShift, stillConsenting: () 
       return canStart();
     }
     if (!canStart()) return false;
-    await AsyncStorage.setItem(sessionKey, JSON.stringify({ ...session, environment }));
+    await AsyncStorage.setItem(sessionKey, JSON.stringify({ ...session, environment, interval: backgroundIntervalMs }));
     try {
       if (!canStart()) {
         await clearRegistration();
         return false;
       }
       revoked = false;
-      lastAttempt = 0;
+      lastFixTime = 0;
       await Location.startLocationUpdatesAsync(taskName, {
         accuracy: Location.Accuracy.Balanced,
         timeInterval: backgroundIntervalMs,
@@ -169,21 +169,23 @@ TaskManager?.defineTask<{ locations: Location.LocationObject[] }>(taskName, asyn
       if (stillSharing()) await stopBackgroundTracking();
       return;
     }
-    // Allow callback jitter without skipping an entire minute. Even a weak
-    // signal must still trigger remote checkout and suspension checks.
-    const receivedAt = Date.now();
-    const elapsed = receivedAt - lastAttempt;
-    if (!stillSharing() || (lastAttempt && elapsed >= 0 && elapsed < backgroundIntervalMs - 5_000)) return;
+    // Consume the batch before network access. A failed shift read must not
+    // allow the same fix to publish when connectivity returns.
+    const latest = data?.locations.reduce<Location.LocationObject | undefined>((newest, point) =>
+      point.timestamp > (newest?.timestamp ?? lastFixTime) && usableFix(point, backgroundIntervalMs) ? point : newest, undefined);
+    if (latest) lastFixTime = latest.timestamp;
+    // Check authorization independently of throttling, even for empty batches.
     await firebase.auth.authStateReady();
     if (!stillSharing()) return;
     if (!await shiftIsActive(session)) {
       if (stillSharing()) await stopBackgroundTracking();
       return;
     }
-    const latest = data?.locations.reduce<Location.LocationObject | undefined>((newest, point) =>
-      (!newest || point.timestamp > newest.timestamp) && usableFix(point, backgroundIntervalMs) ? point : newest, undefined);
     if (!latest || !stillSharing()) return;
-    lastAttempt = receivedAt;
+    if (!await permissionsStillGranted()) {
+      if (stillSharing()) await stopBackgroundTracking();
+      return;
+    }
     try {
       await publishLiveLocation(session, latest, backgroundIntervalMs, stillSharing);
     } catch (failure) {

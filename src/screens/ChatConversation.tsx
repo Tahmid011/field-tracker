@@ -78,7 +78,7 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
     });
     return () => {
       subscription.remove();
-      if (attachmentRef.current?.kind === 'voice') removeLocalChatFile(attachmentRef.current.uri);
+      if (attachmentRef.current) removeLocalChatFile(attachmentRef.current.uri);
     };
   }, []);
 
@@ -120,23 +120,23 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
   }
 
   function selectAttachment(next: LocalChatAttachment | null) {
-    if (attachmentRef.current?.kind === 'voice') removeLocalChatFile(attachmentRef.current.uri);
+    if (attachmentRef.current) removeLocalChatFile(attachmentRef.current.uri);
     attachmentRef.current = next;
     setAttachment(next);
   }
 
   function choosePhoto() {
-    function pick(camera: boolean) {
+    function pick(camera: boolean, crop = false) {
       void perform(async () => {
-        const selected = await pickChatPhoto(camera);
+        const selected = await pickChatPhoto(camera, crop);
         if (selected) selectAttachment(selected);
       });
     }
-    Alert.alert('Attach a photo', 'Choose a JPEG or PNG up to 5 MB.', [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert('Attach a photo', 'Photos are optimized under 500 KB. Tap the preview to check text before sending. Crop or retake if unclear.', [
+      { text: 'Crop from gallery', onPress: () => pick(false, true) },
       { text: 'Camera', onPress: () => pick(true) },
       { text: 'Gallery', onPress: () => pick(false) },
-    ]);
+    ], { cancelable: true });
   }
 
   function discard(message: PendingChatMessage) {
@@ -214,7 +214,11 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
       {!outboxLoaded && !feedback && <Text style={styles.muted}>Restoring saved message…</Text>}
       {pending ? <>
         {!!pending.text && <Text style={styles.text} numberOfLines={3}>{pending.text}</Text>}
-        {!!pending.attachment && <Text style={styles.text}>{pending.attachment.kind === 'photo' ? 'Photo attached' : 'Voice message attached'}</Text>}
+        {pending.attachment?.kind === 'photo' && <>
+          <AttachmentPreview attachment={pending.attachment} />
+          {pending.attachment.uri.endsWith('.img') && <Text style={styles.error}>Photo could not be optimized. Reopen chat or discard this retry and choose a closer crop.</Text>}
+        </>}
+        {pending.attachment?.kind === 'voice' && <Text style={styles.text}>Voice message attached</Text>}
         <Text accessibilityLiveRegion="polite" style={styles.muted}>{!busy ? 'Confirmation pending. Retry this message when connected.'
           : pending.attachment && progress < 1 ? `Uploading… ${Math.floor(progress * 100)}%` : 'Confirming message…'}</Text>
         {busy && !!pending.attachment && <Progress label="Upload progress" value={progress} />}

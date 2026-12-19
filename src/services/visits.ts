@@ -6,8 +6,8 @@ import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { attendanceLocation } from './attendance';
 import { requireTransferProfile, singleTransfer, waitForTransfer } from './transfers';
+import { optimizePhoto, persistPhoto, photoData, removePhoto } from './photos';
 
-export const maxPhotoBytes = 5 * 1024 * 1024;
 export const maxPhotos = 4;
 
 const draftKey = (profile: Profile) =>
@@ -19,8 +19,20 @@ export async function loadVisitDraft(profile: Profile): Promise<VisitDraft | nul
   return stored ? JSON.parse(stored) as VisitDraft : null;
 }
 
-export function clearVisitDraft(profile: Profile) {
-  return AsyncStorage.removeItem(draftKey(profile));
+function photoName(draft: VisitDraft, index: number) {
+  return 'visit-' + draft.visitId + '-' + index;
+}
+
+function persisted(draft: VisitDraft, index: number) {
+  return draft.photos[index].endsWith('/fieldtrack-' + photoName(draft, index) + '.jpg');
+}
+
+export async function clearVisitDraft(profile: Profile) {
+  const key = draftKey(profile);
+  const value = await AsyncStorage.getItem(key);
+  const draft: VisitDraft | null = value ? JSON.parse(value) : null;
+  await AsyncStorage.removeItem(key);
+  draft?.photos.forEach((uri, i) => { if (persisted(draft, i)) removePhoto(uri); });
 }
 
 export function createVisitDraft(fields: VisitFields, photos: string[], shiftId: string): VisitDraft {
@@ -31,36 +43,6 @@ export function createVisitDraft(fields: VisitFields, photos: string[], shiftId:
     storeName: storeName.trim(), address: address.trim(), notes: notes.trim(),
     visitId: doc(collection(firebase!.db, 'visits')).id, shiftId, photos, photoKeys: [],
   };
-}
-
-export async function visitPhotoData(uri: string): Promise<string> {
-  let file: Blob;
-  try {
-    const response = await fetch(uri);
-    if (!response.ok) throw new Error('Photo unavailable.');
-    file = await response.blob();
-  } catch {
-    throw new Error('The photo is unavailable on this device. Retake it and try again.');
-  }
-  try {
-    if (file.size < 1 || file.size > maxPhotoBytes) throw new Error('Each photo must be 5 MB or smaller.');
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const url = typeof reader.result === 'string' ? reader.result : '';
-        const encoded = url.slice(url.indexOf(',') + 1);
-        if (!encoded.startsWith('/9j/') && !encoded.startsWith('iVBORw0KGgo')) {
-          reject(new Error('Choose a JPEG or PNG photo.'));
-        } else {
-          resolve(encoded);
-        }
-      };
-      reader.onerror = () => reject(new Error('The photo could not be read.'));
-      reader.readAsDataURL(file);
-    });
-  } finally {
-    (file as Blob & { close?: () => void }).close?.();
-  }
 }
 
 function visitCall<T>(profile: Profile, timeout = 60_000) {
@@ -104,7 +86,15 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
     draft = saved;
   } else {
     if (await AsyncStorage.getItem(draftKey(profile))) throw new Error('An unfinished visit exists. Reopen Visits to resume it.');
-    await persist(draft, 'Preparing visit…');
+    const copies: string[] = [];
+    try {
+      draft.photos.forEach((uri, i) => copies.push(persistPhoto(uri, photoName(draft, i))));
+      await persist({ ...draft, photos: copies }, 'Preparing visit...');
+    } catch (error) {
+      copies.forEach(removePhoto);
+      throw error;
+    }
+    initial.photos.forEach(removePhoto);
   }
   requireTransferProfile(profile);
   const { photos, storeName, address, notes } = draft;
@@ -116,8 +106,18 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
       data = await call<UploadReceipt>('recoverUpload', { index });
     }
     if (!data.saved && !data.photoKey) {
+      // Resume old drafts only after checking for an existing server receipt.
+      if (!persisted(draft, index)) {
+        const preview = await optimizePhoto(photos[index]);
+        const next = [...photos];
+        try { next[index] = persistPhoto(preview, photoName(draft, index)); }
+        finally { removePhoto(preview); }
+        try { await persist({ ...draft, photos: next }, 'Review optimized photo'); }
+        catch (error) { removePhoto(next[index]); throw error; }
+        throw new Error('Check the optimized photo for readable labels, then retry this visit.');
+      }
       update(draft, `Uploading photo ${index + 1} of ${photos.length}…`);
-      data = await call<UploadReceipt>('upload', { index, image: await visitPhotoData(photos[index]) });
+      data = await call<UploadReceipt>('upload', { index, image: await photoData(photos[index]) });
     }
     if (data.saved) {
       await clearVisitDraft(profile);

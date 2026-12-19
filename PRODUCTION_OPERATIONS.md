@@ -8,16 +8,16 @@ Budget for Blaze for [Functions deployment](https://firebase.google.com/docs/fun
 
 | Meter | Estimate from a representative pilot |
 | --- | --- |
-| Firestore writes | Multiply consenting worker-days by foreground hours × 90 plus background hours × 60 at nominal cadence. For 50 people moving for 2 foreground and 6 background hours this is 27,000 candidate updates/day before suppression, network loss or OS throttling. Add attendance, visits, notices and chat. A new message writes sequence and message plus one counter per other member and one notification per eligible recipient. |
+| Firestore writes | Multiply total consenting shift hours by 12. For 50 employees sharing for eight hours this is 4,800 candidate updates/day before network loss or OS throttling. Add attendance, visits, notices and chat. A new message writes sequence and message plus one counter per other member and one notification per eligible recipient. |
 | Reads, indexes and deletes | Count initial listener results, changes per subscribed admin, reconnects, transaction retries, membership checks, queries and deletes. A single overwritten live document can still generate many reads and writes. Include [index and listener charges](https://firebase.google.com/docs/firestore/pricing). |
 | Files and transfer | Daily visits × mean photos × mean bytes plus chat images and voice. Multiply by retained days and add noncurrent versions, soft deletes and backups. Count upload attempts, metadata checks, list operations, repeated downloads and outbound traffic. Base64 callable payloads add roughly one third before JSON overhead. |
 | Compute and overhead | Price invocations, duration, memory, CPU, network, build minutes, stored artifacts, logs, monitoring, backups, restore tests and any optional point-in-time recovery. Measure peaks at shift changes. Instance limits can cause queuing or errors and do not cap the bill. |
 
 Planning references, to recheck before launch:
 
-- [Firestore quotas](https://firebase.google.com/docs/firestore/quotas) include 50,000 reads, 20,000 writes and 20,000 deletes per day for one eligible database. These are free allowances. TTL deletes, backups and restores require billing. The example above could exceed the write allowance from GPS alone.
+- [Firestore quotas](https://firebase.google.com/docs/firestore/quotas) include 50,000 reads, 20,000 writes and 20,000 deletes per day for one eligible database. These are free allowances. TTL deletes, backups and restores require billing. Include non-GPS writes and peaks when comparing with the allowance.
 - [Auth limits](https://firebase.google.com/docs/auth/limits) list 100 new accounts per IP per hour and 10,000 password-reset emails/day on Blaze. Confirm applicable provisioning limits with the actual provider and stagger onboarding. Alert on unusual signup/reset rates.
-- [Gen 2 HTTP limits](https://firebase.google.com/docs/functions/quotas) include 32 MB uncompressed requests. Application limits are lower at four visit photos maximum, 5 MiB each, and 5 MiB per chat attachment. Test worst-case payloads and response latency. Monitor throttling, memory and regional concurrency.
+- [Gen 2 HTTP limits](https://firebase.google.com/docs/functions/quotas) include 32 MB uncompressed requests. Application limits are lower at four visit photos maximum, under 500,000 bytes per new visit or chat image and 5 MiB per chat voice recording. Test worst-case payloads and response latency. Monitor throttling, memory and regional concurrency.
 
 **Suggested starting alerts.** Finance creates a project-scoped monthly [budget](https://firebase.google.com/docs/projects/billing/avoid-surprise-bills) with actual 50%, 80%, 100% and forecast 100% notifications to finance and operations. Test delivery. Alerts may lag and do not stop spend. At 50% check burn rate, at 80% review top SKUs and pause nonessential work, at forecast breach or 100% escalate to the sponsor. Investigate runaway listeners, abuse and retries before changing capacity. Never automatically cut employee access or disable billing mid-shift.
 
@@ -31,7 +31,7 @@ Complete this draft with approved periods, contact details and actual sharing pr
 
 | Record | Current behavior and decision needed |
 | --- | --- |
-| Live location | Latest point per UID rounded to three decimals. 40 s foreground and 60 s background targets with suppression. Stale at 120 s. Checkout removes the live point. Expiry targets 24 hours. Stopping updates alone does not guarantee immediate erasure. |
+| Live location | Latest point per UID rounded to three decimals. Five-minute foreground and background targets, even when stationary. Stale at eight minutes. Checkout removes the live point. Expiry targets 24 hours. Stopping updates alone does not guarantee immediate erasure. |
 | Attendance | Check-in/out points rounded to four decimals expire after 30 days. Shift records and employee snapshots have separate payroll retention to approve. Reconcile abandoned open shifts with HR. |
 | Visits | Coordinates persist inside `visits` with notes and photo references. Neither GPS TTL covers them. Decide when to redact coordinates, delete images and retain any required business evidence. |
 | Chats and notices | Set periods for text, photos, voice, moderation history, receipts, in-app notifications and archived notices. Removal or archive does not prove physical deletion. |

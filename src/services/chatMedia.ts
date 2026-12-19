@@ -1,21 +1,23 @@
 import { File, Paths } from 'expo-file-system';
-import * as ImagePicker from 'expo-image-picker';
 import { emulatorHost, firebase, firebaseProjectId, functionsEmulatorPort, functionsRegion, isEmulator } from '../config/firebase';
 import type { LocalChatAttachment } from '../types/chat';
-import { maxPhotoBytes, visitPhotoData } from './visits';
+import { optimizePhoto, persistPhoto, photoData, pickPhoto, removePhoto } from './photos';
+
+const maxVoiceBytes = 5 * 1024 * 1024;
 
 export const maxVoiceDurationMs = 120_000;
 
-export async function pickChatPhoto(camera: boolean): Promise<LocalChatAttachment | null> {
-  if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-    throw new Error('Allow camera access to take a chat photo.');
-  }
-  const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7 };
-  const result = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
-  if (result.canceled) return null;
-  const { uri, fileSize } = result.assets[0];
-  if ((fileSize ?? 0) > maxPhotoBytes) throw new Error('A chat photo must be 5 MB or smaller.');
-  return { kind: 'photo', uri };
+export async function pickChatPhoto(camera: boolean, crop = false): Promise<LocalChatAttachment | null> {
+  const uri = await pickPhoto(camera, crop);
+  return uri ? { kind: 'photo', uri } : null;
+}
+
+// Before Phase 8G photo outboxes used .img. Keep their message IDs and
+// replace the pointer only after the optimized file has been saved.
+export async function upgradePendingPhoto(uri: string, id: string) {
+  const preview = await optimizePhoto(uri);
+  try { return persistPhoto(preview, 'chat-' + id); }
+  finally { removePhoto(preview); }
 }
 
 export function removeLocalChatFile(uri: string) {
@@ -28,18 +30,22 @@ export function removeLocalChatFile(uri: string) {
 }
 
 export function persistChatAttachment(attachment: LocalChatAttachment, id: string): LocalChatAttachment {
+  if (attachment.kind === 'photo') return { ...attachment, uri: persistPhoto(attachment.uri, 'chat-' + id) };
   const source = new File(attachment.uri);
   if (!source.exists) throw new Error('The selected file is unavailable. Choose or record it again.');
-  if (source.size < 1 || source.size > maxPhotoBytes) throw new Error('Attachments must be 5 MB or smaller.');
-  const destination = new File(Paths.document, `fieldtrack-chat-${id}.${attachment.kind === 'voice' ? 'm4a' : 'img'}`);
+  if (source.size < 1 || source.size > maxVoiceBytes) throw new Error('Recordings must be 5 MB or smaller.');
+  const destination = new File(Paths.document, `fieldtrack-chat-${id}.m4a`);
   source.copy(destination);
   return { ...attachment, uri: destination.uri };
 }
 
 export async function encodeChatAttachment(attachment: LocalChatAttachment) {
-  if (attachment.kind === 'photo') return visitPhotoData(attachment.uri);
+  if (attachment.kind === 'photo') {
+    if (attachment.uri.endsWith('.img')) throw new Error('Cannot optimize the saved photo. Reopen chat or discard this retry and choose a closer crop.');
+    return photoData(attachment.uri);
+  }
   const file = new File(attachment.uri);
-  if (!file.exists || file.size < 1 || file.size > maxPhotoBytes) {
+  if (!file.exists || file.size < 1 || file.size > maxVoiceBytes) {
     throw new Error('The recording is unavailable or exceeds 5 MB.');
   }
   return file.base64();

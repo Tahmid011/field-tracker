@@ -284,7 +284,7 @@ test('private media retries, validated read receipts and Storage denial', async 
     await assertFails(uploadBytes(file, bytes));
   }
   await rejectCode(alice, { ...payload, messageId: doc(messages(alice, 'private', id)).id,
-    attachment: { kind: 'photo', data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') } }, 'invalid-argument');
+    attachment: { kind: 'photo', data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(499_995), Buffer.from([0xff, 0xd9])]).toString('base64') } }, 'invalid-argument');
   const position = (await getDoc(receipt(bob, 'private', id))).data();
   const read = { action: 'readPrivate', kind: 'private', roomId: id, received: position.received, sequence: record.sequence };
   assert.deepEqual((await bob.call({ ...read, sequence: record.sequence + 1 })).data, { saved: false });

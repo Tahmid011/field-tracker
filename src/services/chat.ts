@@ -5,7 +5,7 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { requireTransferProfile, singleTransfer, waitForTransfer } from './transfers';
 import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } from '../config/firebase';
-import { encodeChatAttachment, persistChatAttachment, removeLocalChatFile, uploadChatMedia } from './chatMedia';
+import { encodeChatAttachment, persistChatAttachment, removeLocalChatFile, upgradePendingPhoto, uploadChatMedia } from './chatMedia';
 import type { Profile } from '../types/account';
 import type {
   ChatGroup, ChatMessage, ChatReceipt, ChatRoom, Coworker, GroupFields, GroupRole, LocalChatAttachment, PendingChatMessage, PrivateChat,
@@ -168,7 +168,23 @@ async function readOutbox(key: string): Promise<PendingChatMessage | null> {
 export async function loadPendingMessage(profile: Profile, room: ChatRoom) {
   const key = outboxKey(profile, room);
   await waitForTransfer(key);
-  return changeOutbox(key, () => readOutbox(key));
+  return changeOutbox(key, async () => {
+    const pending = await readOutbox(key);
+    const file = pending?.attachment;
+    if (!pending || file?.kind !== 'photo' || !file.uri.endsWith('.img')) return pending;
+    // Keep the original outbox accessible for recovery or explicit discard.
+    const uri = await upgradePendingPhoto(file.uri, pending.id).catch(() => null);
+    if (!uri) return pending;
+    const updated = { ...pending, attachment: { ...file, uri } };
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(updated));
+    } catch (error) {
+      removeLocalChatFile(uri);
+      throw error;
+    }
+    removeLocalChatFile(file.uri);
+    return updated;
+  });
 }
 
 export async function queueChatMessage(profile: Profile, room: ChatRoom, input: string, attachment?: LocalChatAttachment) {

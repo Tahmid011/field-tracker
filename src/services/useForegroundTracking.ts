@@ -6,7 +6,7 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
+import { backgroundIntervalMs, liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
@@ -18,6 +18,8 @@ export function useForegroundTracking(profile: Profile) {
   const [status, setStatus] = useState('Waiting for GPS');
   const [backgroundAvailable, setBackgroundAvailable] = useState(false);
   const [backgroundOn, setBackgroundOn] = useState(false);
+  const wasBackground = useRef(false);
+  wasBackground.current = backgroundOn;
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [backgroundError, setBackgroundError] = useState('');
   const stopWatch = useRef<() => void>(() => {});
@@ -85,6 +87,7 @@ export function useForegroundTracking(profile: Profile) {
       } else {
         setBackgroundOn(!!session);
         if (session) enable();
+        else if (wasBackground.current) stop();
       }
     }
     let restoring = false;
@@ -134,7 +137,7 @@ export function useForegroundTracking(profile: Profile) {
       if (checking) return;
       checking = true;
       void restoreBackgroundTracking(uid, companyId).then(session => {
-        if (!disposed && !session) setBackgroundOn(false);
+        if (!disposed && !session) stop();
       }).catch(() => {
         if (!disposed) setBackgroundError('Could not verify Android background sharing.');
       }).finally(() => { checking = false; });
@@ -191,7 +194,7 @@ export function useForegroundTracking(profile: Profile) {
           const sent = await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
           if (!cancelled && sent !== undefined && Date.now() - sent < liveStaleAfterMs) {
             confirmedAt = sent;
-            setStatus('Sharing live location');
+            setStatus(`Sharing live location every ${liveUpdateIntervalMs / 60_000} minutes`);
           }
         } catch {
           if (!cancelled) setStatus('Location update failed. Waiting for the next GPS reading.');
@@ -228,7 +231,7 @@ export function useForegroundTracking(profile: Profile) {
   const message = !enabled ? 'Live sharing off'
     : !shiftCurrent ? 'Waiting for shift confirmation'
     : !shiftId ? 'Live sharing will start after check-in'
-    : backgroundOn ? 'Android background sharing enabled'
+    : backgroundOn ? `Background sharing every ${backgroundIntervalMs / 60_000} minutes`
     : !foreground ? 'Live sharing paused'
     : status;
   return {

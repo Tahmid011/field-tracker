@@ -4,9 +4,11 @@ import {
 import { firebase } from '../config/firebase';
 import type { LocationObject } from 'expo-location';
 
-export const liveUpdateIntervalMs = 40_000;
-export const backgroundIntervalMs = 60_000;
-export const liveStaleAfterMs = 120_000;
+// Reporting cadence is independent of one-shot attendance and visit fixes.
+export const liveUpdateIntervalMs = 300_000;
+export const backgroundIntervalMs = 300_000;
+export const liveStaleAfterMs = 480_000;
+const maxFixAgeMs = 40_000;
 const liveRetentionMs = 24 * 60 * 60 * 1000;
 export type LiveShift = { uid: string; companyId: string; shiftId: string };
 
@@ -25,12 +27,12 @@ export function isLivePoint(point: LiveLocation, now: number) {
   return age >= 0 && age < liveStaleAfterMs && point.expiresAt.toMillis() > now;
 }
 
-// Keep only the last confirmed, already rounded point in memory across mode changes.
-type SentPoint = LiveShift & { latitude: number; longitude: number; accuracy: number; time: number; fixTime: number };
-let lastSent: SentPoint | undefined;
+// Keep timing only, never a route. Failed fixes cannot be resubmitted on reconnect.
+type Attempt = LiveShift & { fixTime: number; sentAt?: number };
+let lastAttempt: Attempt | undefined;
 
 export function clearLivePoint() {
-  lastSent = undefined;
+  lastAttempt = undefined;
 }
 
 export function usableFix(fix: LocationObject, interval: number) {
@@ -38,15 +40,7 @@ export function usableFix(fix: LocationObject, interval: number) {
   const age = Date.now() - fix.timestamp;
   return accuracy !== null && [latitude, longitude, accuracy].every(Number.isFinite) &&
     Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && accuracy >= 0 && accuracy <= 10_000 &&
-    age >= 0 && age <= interval;
-}
-
-// Compare with the published point, without retaining precise coordinates.
-// A small drift across a rounding boundary need not cause a network write.
-function nearby(previous: SentPoint, fix: LocationObject) {
-  const north = fix.coords.latitude - previous.latitude;
-  const east = (fix.coords.longitude - previous.longitude) * Math.cos(previous.latitude * Math.PI / 180);
-  return Math.hypot(north, east) * 111_320 < 75;
+    age >= 0 && age <= Math.min(interval, maxFixAgeMs);
 }
 
 export async function publishLiveLocation(
@@ -59,14 +53,14 @@ export async function publishLiveLocation(
   const latitude = Math.round(fix.coords.latitude * 1000) / 1000;
   const longitude = Math.round(fix.coords.longitude * 1000) / 1000;
   const accuracy = Math.max(80, Math.round(fix.coords.accuracy!));
-  if (lastSent?.uid === uid && lastSent.companyId === companyId && lastSent.shiftId === shiftId) {
-    const elapsed = time - lastSent.time;
-    // Leave headroom above the server's 30s floor and below the 2-minute stale cutoff.
-    if (elapsed >= 0 && (elapsed < 32_000 || fix.timestamp <= lastSent.fixTime)) return;
-    const unchanged = (latitude === lastSent.latitude && longitude === lastSent.longitude) || nearby(lastSent, fix);
-    const improved = accuracy <= lastSent.accuracy * 0.7;
-    if (elapsed >= 0 && unchanged && !improved && elapsed + interval < liveStaleAfterMs - 10_000) return;
-  }
+  const previous = lastAttempt?.uid === uid && lastAttempt.companyId === companyId &&
+    lastAttempt.shiftId === shiftId ? lastAttempt : undefined;
+  if (previous && fix.timestamp <= previous.fixTime) return;
+  // Allow small scheduling jitter. A stationary employee still needs each heartbeat.
+  if (previous?.sentAt !== undefined && time >= previous.sentAt &&
+      Math.max(time - previous.sentAt, fix.timestamp - previous.fixTime) < Math.max(32_000, interval - 5_000)) return;
+  const attempt: Attempt = { uid, companyId, shiftId, fixTime: fix.timestamp, sentAt: previous?.sentAt };
+  lastAttempt = attempt;
   const db = firebase.db;
   const point = doc(db, 'liveLocations', uid);
   // A transaction fails offline instead of queuing an old GPS fix.
@@ -79,7 +73,7 @@ export async function publishLiveLocation(
     });
     return true;
   }, { maxAttempts: 1 });
-  if (saved && stillSharing()) lastSent = { uid, companyId, shiftId, latitude, longitude, accuracy, time, fixTime: fix.timestamp };
+  if (saved && stillSharing()) attempt.sentAt = time;
   return saved && stillSharing() ? time : undefined;
 }
 

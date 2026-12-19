@@ -106,15 +106,15 @@ test('pending text, photo and voice retain IDs, reject switched sessions and cle
   }
 });
 
-test('expired, future and two-minute-old GPS points are never live', () => {
+test('expired, future and eight-minute-old GPS points are never live', () => {
   const f = fixture();
-  const live = (updated, expires = 300000) => f.isLivePoint({
+  const live = (updated, expires = 900000) => f.isLivePoint({
     updatedAt: { toMillis: () => updated }, expiresAt: { toMillis: () => expires },
-  }, 200000);
-  assert.equal(live(199999), true);
-  assert.equal(live(200001), false);
-  assert.equal(live(80000), false);
-  assert.equal(live(199999, 200000), false);
+  }, 600000);
+  assert.equal(live(120001), true);
+  assert.equal(live(600001), false);
+  assert.equal(live(120000), false);
+  assert.equal(live(599999, 600000), false);
 });
 
 test('notification reconnect replaces cached results without multiplying listeners or unread items', () => {

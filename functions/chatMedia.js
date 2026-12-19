@@ -3,7 +3,7 @@ const { HttpsError } = require('firebase-functions/v2/https');
 
 const maxBytes = 5 * 1024 * 1024;
 const maxDurationMs = 120_000;
-const invalidMedia = () => new HttpsError('invalid-argument', 'Use a JPEG or PNG photo, or an AAC/M4A voice message up to two minutes. The size limit is 5 MB.');
+const invalidMedia = () => new HttpsError('invalid-argument', 'Use a JPEG or PNG photo, or an AAC/M4A voice message up to two minutes. Photos must be under 500 KB. Voice limit is 5 MB.');
 
 function boxes(bytes, start, end) {
   const result = [];
@@ -71,13 +71,14 @@ function voiceDuration(bytes) {
 }
 
 function decodeAttachment(input) {
+  const limit = input?.kind === 'photo' ? 499_999 : maxBytes;
   if (!input || !['photo', 'voice'].includes(input.kind) || typeof input.data !== 'string' ||
-      input.data.length > Math.ceil(maxBytes / 3) * 4 || input.data.length % 4 !== 0 ||
+      input.data.length > Math.ceil(limit / 3) * 4 || input.data.length % 4 !== 0 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(input.data) || Object.keys(input).some(key => !['kind', 'data'].includes(key))) {
     throw invalidMedia();
   }
   const bytes = Buffer.from(input.data, 'base64');
-  if (!bytes.length || bytes.length > maxBytes) throw invalidMedia();
+  if (!bytes.length || bytes.length > limit) throw invalidMedia();
   const metadata = { kind: input.kind, size: bytes.length, key: createHash('sha256').update(bytes).digest('hex') };
   if (input.kind === 'voice') {
     return { bytes, metadata: { ...metadata, contentType: 'audio/mp4', durationMs: voiceDuration(bytes) } };

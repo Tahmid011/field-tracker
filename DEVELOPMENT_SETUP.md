@@ -169,7 +169,7 @@ Use existing test accounts and the installed development build. Keep the running
 1. Interrupt a check-in or checkout. Wait for the offline or verification message. Restore connectivity, use **Retry verification** if needed, then refresh attendance before trying again. Only a confirmed shift should appear. No attendance action is queued.
 2. Interrupt a multiple-photo submission. Return to **Visits** on the original account and tap **Retry visit**. Confirm one record, the same photos and resumed upload progress. An ambiguous upload is checked for a receipt before resending.
 3. Interrupt a text, photo or voice send. Reopen the original room after reconnecting. Use **Retry send** and verify one message and one recipient notification. Sign out and switch accounts before another retry. The other account should have no access to the pending item.
-4. Check that old notices and notifications are labeled while syncing. Compare unread counts after repeated reconnects. Verify that an old GPS point goes stale after two minutes and that reconnecting uses fresh fixes. Recheck sharing consent after verification. Checkout and logout must stop sharing.
+4. Check that old notices and notifications are labeled while syncing. Compare unread counts after repeated reconnects. Verify that an old GPS point goes stale after eight minutes and that reconnecting uses fresh fixes. Recheck sharing consent after verification. Checkout and logout must stop sharing.
 
 Firestore listeners handle transient reconnects. If company access cannot be confirmed, the app locks company screens until server verification. This can return the user to Home. Saved submissions require explicit retry. Requests already accepted by Firebase can finish after disconnect or logout.
 
@@ -180,27 +180,17 @@ Phase 8C adds no persistent queue. Existing device storage holds one submitted v
 Use the local emulator suite with the current Firestore rules and Functions source. Open Android Studio's Pixel 7 virtual device and run `start-expo-emulator.bat android-studio` from PowerShell. Allow Expo Go local-network access if Android prompts for it.
 
 1. Sign in as a test employee. Tap **Allow live sharing for this shift**, then **Check in** on Attendance and grant location permission. In the emulator's extended controls, select **Location** and send a GPS fix.
-2. Keep the employee app open and sign in as a same-company admin on a second device or app session connected to the same emulators. Open **Live Tracking** and check the employee name, ID, rounded coordinates, and update time. Send a fix at least 150 m away after about 40 seconds. For a stationary test, keep providing fresh fixes and expect an update after about 80 seconds.
-3. Background the employee app or tap **Stop live sharing**. Updates stop and the last point becomes **Stale** after two minutes. Return to the app to resume an opted-in shift, or use the sharing button again after stopping it. Turn off Android location services to verify the employee sees a settings message.
+2. Keep the employee app open and sign in as a same-company admin on a second device or app session connected to the same emulators. Open **Live Tracking** and check the employee name, ID, rounded coordinates, and update time. Send a moving fix after five minutes and a stationary fix after another five minutes. Check both timestamps.
+3. Background the employee app or tap **Stop live sharing**. Updates stop and the last point becomes **Stale** after eight minutes. Return to the app to resume an opted-in shift, or use the sharing button again after stopping it. Turn off Android location services to verify the employee sees a settings message.
 4. Check out and confirm the live point disappears. For another active shift, sign out and verify that its last update time stops changing.
 
 Live sharing uses `watchPositionAsync` while the app is in the foreground. It overwrites one rounded point per employee. Checkout removes that point. After an interrupted shift, the admin screen hides the point at its 24-hour expiry. Physical deletion of expired points requires an active Firestore TTL policy and is asynchronous.
 
-### Phase 8B GPS performance
+### Phase 8G GPS performance
 
-One simulated hour with an active shift, uninterrupted consent, one fresh fix per requested interval starting at time zero, and successful mock writes produced these counts. The baseline was commit `c96027a`. Moving fixes advanced by about 400 m per sample. The stationary trace stayed within one rounded location.
+See [Phase 8G measurements and device checks](PHASE_8G.md) for the Phase 8B comparison, photo testing and native rebuild requirement.
 
-| Measurement | Before | After |
-| --- | ---: | ---: |
-| Foreground request interval | 35 s | 40 s |
-| Foreground callbacks per hour at that cadence | 103 | 90 |
-| Moving foreground writes | 103 | 90 |
-| Stationary foreground writes | 103 | 45 |
-| Stationary background writes | 60 | 60 |
-| Employee shift listeners on Home, including the hidden visit form | 3 | 2 |
-
-- Live tracking keeps balanced accuracy, three decimal places and an 80 m minimum reported uncertainty. An unchanged rounded position or a fix within 75 m of the published point can skip a write. An accuracy improvement of at least 30% can trigger an earlier update. Only successful writes establish the comparison point. No precise trail is persisted.
-- Moving updates can take five extra seconds. Small movements can wait until the next stationary refresh. Android's native distance filter stays at zero so stationary fixes can still arrive. The background service requests one fix per minute and verifies the shift with the server. Skipping alternate background callbacks would reach the two-minute stale threshold. Permission checks remain at ten seconds while the tracking screen logic is active in the foreground.
+- Both modes target 300 seconds. Fresh stationary fixes still publish. The latest rounded point becomes stale after 480 seconds. Keep permission and shift checks separate from reporting.
 - Attendance and visit captures retain their separate high-accuracy requests. The visit form shares the tracking hook's confirmed shift even when sharing is off. Fewer local listener callbacks do not imply an equal reduction in billed Firestore reads.
 - Run `node --test tests/foreground-tracking.test.mjs tests/background-tracking.test.mjs` from the app directory. These tests simulate callbacks, lifecycle changes and transactions. They cannot measure actual GPS wakeups, radio activity, billed operations or battery life.
 - On a physical Pixel 7, compare equal-duration stationary and moving runs on both builds with similar screen brightness, signal strength and battery settings. Record battery change and live-point time gaps separately for foreground and screen-off use. Check weak signal, offline recovery, permission withdrawal, checkout and logout. Android scheduling can delay callbacks. A missing fresh fix must be allowed to go stale.
@@ -287,7 +277,7 @@ Stage 3 displays in-app alerts from authenticated Firestore listeners. When Fiel
 The current notification feature has no new native dependency, production push credentials, paid service, or cloud deployment.
 
 1. Sign in as an employee, turn on live sharing, and check in. Tap **Allow background sharing for this shift** and read the disclosure. Continue, select **Allow all the time** in Android location settings, and allow notifications. Confirm the FieldTrack location notification appears.
-2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after at least 60 seconds. Check the time in `updatedAt`.
+2. Press Android Home or lock the Pixel. From **Extended controls → Location**, send a fix. Leave the employee logged in and open the Firestore Emulator UI on your PC at `http://127.0.0.1:4000`. Check that `liveLocations/{employeeUid}` updates. Send another fix after five minutes. Check the time in `updatedAt`.
 3. Temporarily take the Pixel offline. The last update should stop changing. Reconnect and send a fresh fix. Android may delay deliveries in Battery Saver or when the app is restricted.
 4. Return to the app and stop sharing, then confirm the notification is gone and the timestamp stops changing. You can also revoke the Android background location permission and reopen FieldTrack to verify the service stops. Check out and confirm the live location document disappears. After that, you can sign in as an admin on the same Pixel and open **Live Tracking**.
 

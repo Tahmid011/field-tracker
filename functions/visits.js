@@ -4,6 +4,8 @@ const logger = require('firebase-functions/logger');
 const { createHash } = require('node:crypto');
 const { activeSession } = require('./policy');
 
+// Existing receipts and downloads can still reference the former 5 MiB limit.
+const uploadLimit = 500_000;
 const maxPhotoBytes = 5 * 1024 * 1024;
 const maxPhotos = 4;
 const visitIdentifier = /^[A-Za-z0-9]{20}$/;
@@ -118,13 +120,13 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   if (input.action === 'upload') {
     trace('validate photo and verify active shift');
     if (!validIndex || typeof input.image !== 'string' || !input.image ||
-        input.image.length > Math.ceil(maxPhotoBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.image)) {
-      throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo up to 5 MB.');
+        input.image.length > Math.ceil((uploadLimit - 1) / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.image)) {
+      throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo under 500 KB.');
     }
     const bytes = Buffer.from(input.image, 'base64');
     const contentType = Object.keys(imageTypes).find(type => imageTypes[type](bytes));
-    if (!contentType || bytes.length > maxPhotoBytes) {
-      throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo up to 5 MB.');
+    if (!contentType || bytes.length >= uploadLimit) {
+      throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo under 500 KB.');
     }
     const [state, shift] = await db.getAll(stateRef, shiftRef);
     assertOpenShift(state.data(), shift.data(), uid, companyId, shiftId);

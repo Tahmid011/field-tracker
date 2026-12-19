@@ -74,18 +74,18 @@ function fixture() {
   };
 }
 
-test('one hour of foreground callbacks keeps moving updates and suppresses stationary writes', async () => {
+test('one hour of foreground callbacks reports every five minutes whether stationary or moving', async () => {
   for (const moving of [false, true]) {
     const f = fixture();
     await f.start();
-    assert.equal(f.state.interval, 40_000);
+    assert.equal(f.state.interval, 300_000);
     for (let t = 0; t < 3_600_000; t += f.state.interval) {
       await f.deliver(23 + (moving ? t / 10_000_000 : (t / f.state.interval % 2) * 0.0002));
       f.state.now += f.state.interval;
     }
-    assert.equal(f.state.writes.length, moving ? 90 : 45);
+    assert.equal(f.state.writes.length, 12);
     for (const [i, point] of f.state.writes.entries()) {
-      if (i) assert.ok(point.updatedAt - f.state.writes[i - 1].updatedAt < 120_000);
+      if (i) assert.ok(point.updatedAt - f.state.writes[i - 1].updatedAt === 300_000);
     }
     assert.equal(f.state.starts, 1);
     f.unmount();
@@ -94,16 +94,16 @@ test('one hour of foreground callbacks keeps moving updates and suppresses stati
   }
 });
 
-test('small drift across a rounding boundary waits for the heartbeat but real movement does not', async () => {
+test('early callbacks are suppressed, scheduled movement and stationary fixes are sent', async () => {
   const { start, deliver, state } = fixture();
   await start();
   await deliver(23.00049);
   state.now += 40_000;
   await deliver(23.00051);
   assert.equal(state.writes.length, 1);
-  state.now += 40_000;
+  state.now += 260_000;
   await deliver(23.00051);
-  state.now += 40_000;
+  state.now += 300_000;
   await deliver(23.002);
   assert.deepEqual(state.writes.map(p => p.latitude), [23, 23.001, 23.002]);
 });
@@ -129,14 +129,15 @@ test('weak, stale and offline fixes cannot block a fresh improvement or replay a
   await deliver(23, 10, NaN);
   assert.equal(state.writes.length, 0);
   await deliver(23, 300);
-  state.now += 40000;
+  state.now += 300000;
   await deliver(23, 15);
   assert.deepEqual(state.writes.map(p => p.accuracy), [300, 80]);
-  state.now += 40000;
+  state.now += 300000;
   state.offline = true;
   await deliver(24);
   state.offline = false;
-  state.now += 40000;
+  await deliver(24); // Same failed fix must never replay.
+  state.now += 300000;
   await deliver(25);
   assert.deepEqual(state.writes.map(p => p.latitude), [23, 23, 25]);
 });
