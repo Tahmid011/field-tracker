@@ -56,6 +56,12 @@ credentials*.json
 secrets*.json
 *.secrets
 *.keystore
+*.pfx
+*.aab
+*.apk
+keystore.properties
+key.properties
+google-services.json
 id_rsa*
 id_ed25519*
 .npmrc

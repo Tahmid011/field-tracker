@@ -65,6 +65,11 @@ export const firebaseStartup = isEmulator
 
 function startFirebase() {
   try {
+    // Also enforce this for release bundles produced outside EAS.
+    if (!__DEV__) {
+      const { assertReleaseFirebase } = require('./release.cjs');
+      assertReleaseFirebase(requestedMode, emulatorHost, config);
+    }
     if (requestedMode && requestedMode !== 'production' && !localMode) {
       throw new Error('Unknown EXPO_PUBLIC_FIREBASE_MODE. Check the Expo launcher and .env.');
     }

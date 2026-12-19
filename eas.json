@@ -1,0 +1,16 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "production": {
+      "environment": "production",
+      "env": { "FIELDTRACK_RELEASE": "1" },
+      "developmentClient": false,
+      "android": { "buildType": "app-bundle" }
+    },
+    "internal": {
+      "extends": "production",
+      "distribution": "internal",
+      "android": { "buildType": "apk" }
+    }
+  }
+}

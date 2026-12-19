@@ -3,10 +3,18 @@
     "name": "FieldTrack",
     "slug": "fieldtrack",
     "version": "1.0.0",
+    "icon": "./assets/icon.png",
+    "primaryColor": "#C2410C",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.example.fieldtrack"
+      "package": "com.example.fieldtrack",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#C2410C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
     },
     "plugins": [
       [
@@ -30,6 +38,15 @@
           "microphonePermission": "Allow FieldTrack to record voice messages when you press Record.",
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFF7ED",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 168,
+          "resizeMode": "contain"
         }
       ]
     ]
