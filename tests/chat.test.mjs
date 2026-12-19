@@ -183,6 +183,8 @@ test('group roles enforce scoped management, protected managers, moderation and 
   await assertFails(changeMember(alice, id, otherAdmin.uid, null));
   await assertFails(changeMember(alice, id, other.uid, 'member'));
   const roles = (await getDoc(delegated)).get('roles');
+  await assertFails(patchRoster(delegated, { ...roles, [bob.uid]: '' }, bob.uid));
+  await assertFails(patchRoster(delegated, { ...roles, [alice.uid]: 'companyAdmin' }, alice.uid));
   await assertFails(patchRoster(delegated, { ...roles, [carol.uid]: 'member', [bob.uid]: 'groupAdmin' }, carol.uid));
   await assertFails(updateDoc(delegated, { memberUids: [...Object.keys(roles), carol.uid], updatedAt: serverTimestamp() }));
   await assertFails(setDoc(doc(rooms(alice, 'group')), createGroup(alice)));

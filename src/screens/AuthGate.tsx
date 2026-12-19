@@ -7,6 +7,7 @@ import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword,
 import { doc, onSnapshot } from 'firebase/firestore';
 import { emulatorHost, firebase, firebaseMode, firebaseStartup, firebaseStartupError, isEmulator } from '../config/firebase';
 import { Profile } from '../types/account';
+import { stopBackgroundTracking } from '../services/backgroundTracking';
 
 function connectionMessage(service: 'Auth' | 'Firestore', port: number) {
   if (isEmulator && emulatorHost === '10.0.2.2') {
@@ -17,10 +18,15 @@ function connectionMessage(service: 'Auth' | 'Firestore', port: number) {
     : `Unable to verify Firebase ${service}. Check your internet connection and try again.`;
 }
 
-const invalidLocalSession = new Set([
+const invalidSession = new Set([
   'auth/invalid-refresh-token', 'auth/invalid-user-token', 'auth/user-token-expired', 'auth/user-disabled', 'auth/user-not-found',
 ]);
 const resetConfirmation = 'If the account is eligible, a password setup/reset email has been sent.';
+
+function revokeSharing() {
+  // Invalidate in-flight fixes immediately, even from the session recovery screen.
+  void stopBackgroundTracking().catch(() => console.warn('[FieldTrack] Location service cleanup failed.'));
+}
 
 export default function AuthGate({ children }: { children: (profile: Profile, logout: () => void) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -43,7 +49,10 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
       setMessage(`Session verification timed out. ${connectionMessage('Auth', 9099)}`);
     }, 12000);
     let unsubscribeProfile = () => {};
+    let previousUid: string | undefined;
     const unsubscribeAuth = onAuthStateChanged(client.auth, next => {
+      if (!next || (previousUid && previousUid !== next.uid)) revokeSharing();
+      previousUid = next?.uid;
       clearTimeout(verificationTimeout);
       setSessionPending(false);
       unsubscribeProfile(); setProfile(null); setUser(next); setMessage('');
@@ -56,6 +65,7 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
       let receivedServerSnapshot = false;
       unsubscribeProfile = onSnapshot(doc(client.db, 'users', next.uid), { includeMetadataChanges: true }, snapshot => {
         // Do not authorize navigation from an offline cached membership.
+        if (client.auth.currentUser !== next || snapshot.metadata.hasPendingWrites) return;
         if (snapshot.metadata.fromCache) {
           if (receivedServerSnapshot) {
             setProfile(null);
@@ -67,11 +77,14 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
         receivedServerSnapshot = true;
         clearTimeout(verificationTimeout);
         const data = snapshot.data();
-        if (data?.active === true && ['admin', 'employee'].includes(data.role) && typeof data.companyId === 'string') {
+        if (data?.role !== 'employee' || data.active !== true) revokeSharing();
+        if (data?.active === true && ['admin', 'employee'].includes(data.role) && typeof data.companyId === 'string' && data.companyId.trim()) {
           setProfile({ ...data, uid: next.uid } as Profile); setMessage('');
         } else { setProfile(null); setMessage('Company access is unavailable. Contact your administrator.'); }
         setLoading(false);
       }, error => {
+        if (client.auth.currentUser !== next) return;
+        if (error.code === 'permission-denied' || error.code === 'unauthenticated') revokeSharing();
         clearTimeout(verificationTimeout);
         setProfile(null);
         setLoading(false);
@@ -87,12 +100,13 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
       void current.getIdToken(true).catch(async error => {
         if (disposed || (client.auth.currentUser && client.auth.currentUser !== current)) return;
         setProfile(null);
-        if (isEmulator && error instanceof FirebaseError && invalidLocalSession.has(error.code)) {
+        if (error instanceof FirebaseError && invalidSession.has(error.code)) {
+          revokeSharing();
           try {
             if (client.auth.currentUser === current) await signOut(client.auth);
-            if (!disposed && !client.auth.currentUser) setMessage('Your saved local session expired. Sign in again with your existing account.');
+            if (!disposed && !client.auth.currentUser) setMessage('Your session expired. Sign in again with your existing account.');
           } catch {
-            if (!disposed) setMessage('The saved local session expired. Select Sign out and sign in again.');
+            if (!disposed) setMessage('The session expired. Select Sign out and sign in again.');
           }
           return;
         }
@@ -108,6 +122,7 @@ export default function AuthGate({ children }: { children: (profile: Profile, lo
     };
   }, [attempt]);
   async function logout() {
+    revokeSharing();
     try { await signOut(firebase!.auth); setPassword(''); }
     catch { setMessage('Sign-out failed. Please try again.'); }
   }

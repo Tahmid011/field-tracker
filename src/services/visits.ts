@@ -77,8 +77,7 @@ export async function submitVisit(profile: Profile, initial: VisitDraft, retry: 
         ...payload, action, visitId: draft.visitId, shiftId: draft.shiftId,
       })).data;
     } catch (failure) {
-      const error = failure as { code?: string; message?: string };
-      console.warn('[FieldTrack] Visit request failed', { action, path: `visits/${draft.visitId}`, code: error.code, message: error.message });
+      if (isEmulator) console.warn('[FieldTrack] Visit request failed', { action, code: (failure as { code?: string })?.code });
       throw failure;
     }
   }

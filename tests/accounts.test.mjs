@@ -72,6 +72,9 @@ test('callable enforces provisioning, scope and disable/re-enable lifecycle', as
   assert.ok((await call('owner', { ...update, active: true })).result);
   assert.equal((await db.doc(`users/${uid}`).get()).data().active, true);
   assert.equal((await auth.getUser(uid)).disabled, false);
+  assert.ok((await db.doc(`users/${uid}`).get()).get('sessionsRevokedAt').toMillis() > 0);
+  const oldSession = await call('newEmployee', { action: 'directory' }, 'chat');
+  assert.ok(['UNAUTHENTICATED', 'PERMISSION_DENIED'].includes(oldSession.error?.status));
 });
 
 test('attendance validates scope, writes server times and prevents concurrent or stale transitions', async () => {

@@ -2,6 +2,7 @@ const { FieldValue } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
 const { createHash } = require('node:crypto');
+const { activeSession } = require('./policy');
 
 const maxPhotoBytes = 5 * 1024 * 1024;
 const maxPhotos = 4;
@@ -62,7 +63,7 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   const profileRef = db.doc(`users/${uid}`);
   trace('read employee membership');
   const profile = (await profileRef.get()).data();
-  if (!profile?.active || typeof profile.companyId !== 'string' || !profile.companyId.trim()) {
+  if (!activeSession(profile, request.auth.token)) {
     throw new HttpsError('permission-denied', 'An active company membership is required.');
   }
   const { companyId } = profile;
@@ -75,12 +76,16 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   const validIndex = Number.isInteger(input.index) && input.index >= 0 && input.index < maxPhotos;
 
   if (input.action === 'photo') {
-    if (!visit || visit.companyId !== companyId ||
-        !(profile.role === 'admin' || (profile.role === 'employee' && visit.employeeUid === uid))) {
-      throw new HttpsError('permission-denied', 'You do not have access to these photos.');
+    function authorizePhoto(member) {
+      if (!visit || visit.companyId !== companyId || !activeSession(member, request.auth.token) ||
+          member.companyId !== companyId || !(member.role === 'admin' || visit.employeeUid === uid)) {
+        throw new HttpsError('permission-denied', 'You do not have access to these photos.');
+      }
     }
+    authorizePhoto(profile);
     if (!validIndex || input.index >= visit.photoTypes.length) throw new HttpsError('not-found', 'Photo not found.');
     const [bytes] = await photoFile(visit.employeeUid, input.index, visit.photoKeys[input.index]).download();
+    authorizePhoto((await profileRef.get()).data());
     return { image: bytes.toString('base64'), contentType: visit.photoTypes[input.index] };
   }
 
@@ -169,7 +174,7 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   await db.runTransaction(async transaction => {
     const [currentProfile, state, shift, existing] = await transaction.getAll(profileRef, stateRef, shiftRef, visitRef);
     const member = currentProfile.data();
-    if (!member?.active || member.role !== 'employee' || member.companyId !== companyId) {
+    if (!activeSession(member, request.auth.token) || member.role !== 'employee' || member.companyId !== companyId) {
       throw new HttpsError('permission-denied', 'Your company access has changed.');
     }
     if (existing.exists) {

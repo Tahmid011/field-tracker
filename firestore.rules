@@ -4,8 +4,14 @@ service cloud.firestore {
     function member() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+    function validSession(profile) {
+      return profile.active == true && profile.role in ['admin', 'employee'] &&
+        profile.companyId is string && profile.companyId.matches('[^/]*[^/\\s][^/]*') &&
+        (!('sessionsRevokedAt' in profile) ||
+          request.auth.token.auth_time * 1000 > profile.sessionsRevokedAt.toMillis());
+    }
     function active() {
-      return request.auth != null && member().active == true;
+      return request.auth != null && validSession(member());
     }
     function companyRole(companyId, role) {
       return active() && member().companyId == companyId && member().role == role;
@@ -61,27 +67,31 @@ service cloud.firestore {
         let target = get(/databases/$(database)/documents/users/$(uid)).data;
         return target.active == true && target.companyId == companyId && target.role == 'employee';
       }
-      function canChangeMember(before, after, uid) {
+      function canChangeMember(before, after, uid, admin, manager) {
         let previous = before.roles.get(uid, '');
         let next = after.roles.get(uid, '');
         return
-          (companyAdmin() && uid == request.auth.uid && previous == '' && next == 'companyAdmin') ||
-          ((companyAdmin() || groupAdmin(before)) &&
-            ((previous == '' && next == 'member' && activeEmployee(uid)) || (previous == 'member' && next == ''))) ||
-          (companyAdmin() && ((previous == 'member' && next == 'groupAdmin' && activeEmployee(uid)) ||
+          (admin && uid == request.auth.uid && previous == '' && next == 'companyAdmin') ||
+          (manager &&
+            ((previous == '' && next == 'member' && activeEmployee(uid)) ||
+              (previous == 'member' && !(uid in after.roles)))) ||
+          (admin && ((previous == 'member' && next == 'groupAdmin' && activeEmployee(uid)) ||
             (previous == 'groupAdmin' && next == 'member')));
       }
       function validUpdate(before, after) {
         let changed = after.diff(before).affectedKeys();
         let target = after.memberChangeUid;
+        // The update rule verifies active company membership once, before this call.
+        let admin = member().role == 'admin';
+        let manager = admin || before.roles.get(request.auth.uid, '') == 'groupAdmin';
         return before.archivedAt == null && after.updatedAt == request.time && (
-          ((companyAdmin() || groupAdmin(before)) && validSettings(after) &&
+          (manager && validSettings(after) &&
             changed.hasOnly(['name', 'description', 'updatedAt'])) ||
-          (companyAdmin() && after.archivedAt == request.time && changed.hasOnly(['archivedAt', 'updatedAt'])) ||
+          (admin && after.archivedAt == request.time && changed.hasOnly(['archivedAt', 'updatedAt'])) ||
           (target is string && target.matches('[^/]{1,128}') &&
             changed.hasOnly(['roles', 'memberUids', 'memberChangeUid', 'updatedAt']) && validRoster(after) &&
             after.roles.diff(before.roles).affectedKeys() == [target].toSet() &&
-            canChangeMember(before, after, target))
+            canChangeMember(before, after, target, admin, manager))
         );
       }
       allow read: if companyAdmin() || participant(resource.data);

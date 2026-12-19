@@ -1,6 +1,7 @@
 const { HttpsError } = require('firebase-functions/v2/https');
 const { logger } = require('firebase-functions');
 const { isAdmin } = require('./policy');
+const { randomUUID } = require('node:crypto');
 
 function validateEmployee(data) {
   const fields = { displayName: 100, email: 254, phoneNumber: 16, employeeId: 50, department: 100, designation: 100 };
@@ -39,6 +40,7 @@ function authCreationError(error) {
 // profile is committed, then enable sign-in. Only clean up the UID we created.
 async function provisionEmployee({ auth, db, adminRef, admin, input, timestamp }) {
   let created;
+  const operationId = randomUUID();
   try {
     created = await auth.createUser({ email: input.email, displayName: input.displayName, password: input.password, disabled: true });
     await db.runTransaction(async transaction => {
@@ -47,7 +49,7 @@ async function provisionEmployee({ auth, db, adminRef, admin, input, timestamp }
       transaction.create(db.doc(`users/${created.uid}`), {
         email: created.email, displayName: input.displayName, phoneNumber: input.phoneNumber,
         employeeId: input.employeeId, department: input.department, designation: input.designation,
-        role: 'employee', companyId: admin.companyId, active: true,
+        role: 'employee', companyId: admin.companyId, active: true, operationId,
         createdAt: timestamp(), updatedAt: timestamp(),
       });
     });
@@ -57,9 +59,20 @@ async function provisionEmployee({ auth, db, adminRef, admin, input, timestamp }
     // Never log request.data, input, password, or the raw Auth error object.
     logger.error('Employee provisioning failed', { code: error.code ?? 'unknown', uid: created?.uid ?? null });
     if (!created) throw authCreationError(error);
+    // A failed create may mean an unrelated profile already exists or the
+    // commit response was lost. Never remove a different operation's record.
+    const cleanupProfile = remove => db.runTransaction(async transaction => {
+      const ref = db.doc(`users/${created.uid}`);
+      const profile = (await transaction.get(ref)).data();
+      if (!profile) return true;
+      if (profile.operationId !== operationId) return false;
+      if (remove) transaction.delete(ref);
+      else transaction.update(ref, { active: false });
+      return true;
+    });
     let profileRemoved = false;
     let accountRemoved = false;
-    try { await db.doc(`users/${created.uid}`).delete(); profileRemoved = true; } catch { /* Report recovery below. */ }
+    try { profileRemoved = await cleanupProfile(true); } catch { /* Report recovery below. */ }
     try { await auth.deleteUser(created.uid); accountRemoved = true; }
     catch {
       // Also cover an ambiguous enable response. Best effort denies both layers.
@@ -67,7 +80,7 @@ async function provisionEmployee({ auth, db, adminRef, admin, input, timestamp }
       try { await auth.revokeRefreshTokens(created.uid); } catch { /* Operator recovery required. */ }
     }
     if (!profileRemoved) {
-      try { await db.doc(`users/${created.uid}`).update({ active: false }); } catch { /* Operator recovery required. */ }
+      try { await cleanupProfile(false); } catch { /* Operator recovery required. */ }
     }
     if (!profileRemoved || !accountRemoved) {
       logger.error('Employee cleanup requires operator action', { uid: created.uid, profileRemoved, accountRemoved });

@@ -26,23 +26,31 @@ function fixture(faults = {}) {
     },
     async revokeRefreshTokens() { state.revoked = true; },
   };
+  const adminRef = {};
   const db = {
     doc(path) {
       assert.equal(path, 'users/newEmployee');
-      return {
-        async delete() { if (faults.deleteProfile) throw new Error('Profile cleanup unavailable'); state.profile = null; },
-        async update(values) { if (state.profile) Object.assign(state.profile, values); },
-      };
+      return { path };
     },
     async runTransaction(callback) {
-      if (faults.firestore) throw new Error('Firestore unavailable');
-      await callback({
-        async get() { return { data: () => faults.revokedAdmin ? { ...admin, active: false } : admin }; },
-        create(_ref, data) { assert.equal(state.user.disabled, true); state.profile = data; },
+      return callback({
+        async get(ref) {
+          if (ref !== adminRef) return { data: () => state.profile };
+          if (faults.firestore) throw new Error('Firestore unavailable');
+          return { data: () => faults.revokedAdmin ? { ...admin, active: false } : admin };
+        },
+        create(_ref, data) {
+          assert.equal(state.user.disabled, true);
+          if (state.profile) throw new Error('Profile already exists');
+          state.profile = data;
+          if (faults.lostResponse) throw new Error('Commit response lost');
+        },
+        delete() { if (faults.deleteProfile) throw new Error('Profile cleanup unavailable'); state.profile = null; },
+        update(_ref, values) { Object.assign(state.profile, values); },
       });
     },
   };
-  return { state, args: { auth, db, adminRef: {}, admin, input, timestamp: () => 'server-time' } };
+  return { state, args: { auth, db, adminRef, admin, input, timestamp: () => 'server-time' } };
 }
 
 test('validates all employee inputs on the server', () => {
@@ -65,8 +73,15 @@ test('duplicate email never changes or deletes an existing account', async () =>
   await assert.rejects(provisionEmployee(args), error => error.code === 'already-exists');
   assert.equal(state.deletes, 0);
 });
+test('rollback preserves an unrelated existing profile', async () => {
+  const { state, args } = fixture();
+  state.profile = { ...admin };
+  await assert.rejects(provisionEmployee(args), error => error.details?.reason === 'cleanup-required');
+  assert.deepEqual(state.profile, admin);
+  assert.equal(state.user, null);
+});
 test('profile or enable failure rolls back only the newly created UID', async () => {
-  for (const faults of [{ firestore: true }, { enable: true }, { revokedAdmin: true }]) {
+  for (const faults of [{ firestore: true }, { enable: true }, { revokedAdmin: true }, { lostResponse: true }]) {
     const { state, args } = fixture(faults);
     await assert.rejects(provisionEmployee(args), error => error.details?.reason === 'rolled-back');
     assert.equal(state.user, null); assert.equal(state.profile, null);

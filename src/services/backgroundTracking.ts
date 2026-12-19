@@ -3,7 +3,7 @@ import { isRunningInExpoGo } from 'expo';
 import * as Location from 'expo-location';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
-import { firebase } from '../config/firebase';
+import { emulatorHost, firebase, firebaseMode, firebaseProjectId } from '../config/firebase';
 import { publishLiveLocation } from './liveTracking';
 
 // Load and define the native task synchronously at app startup, including
@@ -13,6 +13,7 @@ const TaskManager = Platform.OS === 'android' && !isRunningInExpoGo()
   : null;
 const taskName = 'fieldtrack-shift-location';
 const sessionKey = 'fieldtrack:background-location';
+const environment = JSON.stringify([firebaseProjectId, firebaseMode, emulatorHost]);
 const updateIntervalMs = 60_000;
 
 export type BackgroundShift = { uid: string; companyId: string; shiftId: string };
@@ -40,7 +41,7 @@ async function readConsent(): Promise<BackgroundShift | null> {
   if (!value) return null;
   try {
     const session = JSON.parse(value);
-    return session && ['uid', 'companyId', 'shiftId'].every(key =>
+    return session?.environment === environment && ['uid', 'companyId', 'shiftId'].every(key =>
       typeof session[key] === 'string' && session[key].length > 0) ? session : null;
   } catch {
     return null;
@@ -75,7 +76,8 @@ async function shiftIsActive(session: BackgroundShift) {
   if (!firebase || firebase.auth.currentUser?.uid !== session.uid) return false;
   const state = await getDocFromServer(doc(firebase.db, 'attendanceState', session.uid));
   const shift = state.data();
-  return shift?.employeeUid === session.uid && shift.companyId === session.companyId && shift.shiftId === session.shiftId;
+  return firebase.auth.currentUser?.uid === session.uid &&
+    shift?.employeeUid === session.uid && shift.companyId === session.companyId && shift.shiftId === session.shiftId;
 }
 
 async function clearRegistration() {
@@ -99,7 +101,7 @@ export function restoreBackgroundTracking(uid: string, companyId: string) {
   return serialize(async () => {
     if (!await supportsBackgroundTracking()) return null;
     const session = await readConsent();
-    if (session?.uid === uid && session.companyId === companyId &&
+    if (!revoked && session?.uid === uid && session.companyId === companyId &&
         await permissionsStillGranted() && await Location.hasServicesEnabledAsync() &&
         await Location.hasStartedLocationUpdatesAsync(taskName)) return session;
     revision++;
@@ -111,7 +113,8 @@ export function restoreBackgroundTracking(uid: string, companyId: string) {
 
 export function startBackgroundTracking(session: BackgroundShift, stillConsenting: () => boolean) {
   const startingRevision = revision;
-  const canStart = () => revision === startingRevision && stillConsenting() && AppState.currentState === 'active';
+  const canStart = () => revision === startingRevision && stillConsenting() &&
+    firebase?.auth.currentUser?.uid === session.uid && AppState.currentState === 'active';
   return serialize(async () => {
     if (!canStart()) return false;
     if (!await permissionsStillGranted() || !await Location.hasServicesEnabledAsync()) {
@@ -119,7 +122,7 @@ export function startBackgroundTracking(session: BackgroundShift, stillConsentin
     }
     if (!await shiftIsActive(session)) throw new Error('Background sharing requires a confirmed active shift.');
     if (!canStart()) return false;
-    await AsyncStorage.setItem(sessionKey, JSON.stringify(session));
+    await AsyncStorage.setItem(sessionKey, JSON.stringify({ ...session, environment }));
     try {
       if (!canStart()) {
         await clearRegistration();
@@ -174,7 +177,8 @@ TaskManager?.defineTask<{ locations: Location.LocationObject[] }>(taskName, asyn
     const { latitude, longitude, accuracy } = latest.coords;
     if (accuracy === null || ![latitude, longitude, accuracy].every(Number.isFinite) || accuracy < 0 || accuracy > 10_000) return;
     try {
-      await publishLiveLocation(session.uid, session.companyId, session.shiftId, latitude, longitude, accuracy, stillSharing);
+      await publishLiveLocation(session.uid, session.companyId, session.shiftId, latitude, longitude, accuracy,
+        () => stillSharing() && firebase?.auth.currentUser?.uid === session.uid);
     } catch (failure) {
       // Firestore also uses permission-denied to enforce its write cadence.
       // The next callback rechecks authorization through the shift document.

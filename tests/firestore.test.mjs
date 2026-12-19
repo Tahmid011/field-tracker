@@ -20,6 +20,22 @@ before(async () => {
 });
 after(async () => { await env?.cleanup(); });
 const db = uid => uid ? env.authenticatedContext(uid).firestore() : env.unauthenticatedContext().firestore();
+test('reactivation requires a sign-in after the suspension, even for private reads', async () => {
+  const uid = 'reactivated';
+  await env.withSecurityRulesDisabled(async context => {
+    const server = context.firestore();
+    await setDoc(doc(server, 'users', uid), {
+      role: 'employee', companyId: 'a', active: true, sessionsRevokedAt: Timestamp.fromMillis(100500),
+    });
+    await setDoc(doc(server, 'companies/a/privateChats/recent'), { participants: [uid, 'employeeA'] });
+  });
+  const session = auth_time => env.authenticatedContext(uid, { auth_time }).firestore();
+  for (const path of ['users/reactivated', 'companies/a/privateChats/recent']) {
+    await assertFails(getDoc(doc(session(99), path)));
+    await assertFails(getDoc(doc(session(100), path)));
+    await assertSucceeds(getDoc(doc(session(101), path)));
+  }
+});
 test('employees read only their own membership', async () => {
   await assertSucceeds(getDoc(doc(db('employeeA'), 'users', 'employeeA')));
   for (const uid of ['coworker', 'employeeB', 'adminA']) await assertFails(getDoc(doc(db('employeeA'), 'users', uid)));

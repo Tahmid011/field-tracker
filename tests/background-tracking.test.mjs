@@ -16,9 +16,12 @@ function fixture(expoGo = false) {
   const modules = {
     expo: { isRunningInExpoGo: () => expoGo },
     '@react-native-async-storage/async-storage': { __esModule: true, default: {
-      getItem: async () => stored,
+      getItem: async () => state.changedEnvironment ? JSON.stringify({ ...shift, environment: 'another-project' }) : stored,
       setItem: async (_key, value) => { stored = value; },
-      removeItem: async () => { stored = null; },
+      removeItem: async () => {
+        if (state.storageFailure) throw new Error('Storage unavailable');
+        stored = null;
+      },
     } },
     'expo-location': {
       Accuracy: { Balanced: 3 },
@@ -116,6 +119,9 @@ test('permission withdrawal, a different account, shift end and explicit stop ca
   for (const interrupt of [
     ({ state }) => { state.permission = false; },
     ({ state }) => { state.authUid = 'other'; },
+    ({ state }) => { state.changedEnvironment = true; },
+    ({ state }) => { state.beforeShiftRead = () => { state.authUid = undefined; }; },
+    ({ state }) => { state.shift.shiftId = 'next-shift'; },
     ({ state }) => { state.shift = undefined; },
     ({ api }) => api.stopBackgroundTracking(),
   ]) {
@@ -128,6 +134,25 @@ test('permission withdrawal, a different account, shift end and explicit stop ca
     assert.equal(writes.length, 0);
     assert.equal(await api.restoreBackgroundTracking(shift.uid, shift.companyId), null);
   }
+});
+
+test('a failed consent cleanup still stops Android updates and blocks pending fixes', async () => {
+  const { api, state, writes, deliver } = fixture();
+  await api.startBackgroundTracking(shift, () => true);
+  state.storageFailure = true;
+  await assert.rejects(api.stopBackgroundTracking(), /Storage unavailable/);
+  await deliver();
+  assert.equal(state.started, false);
+  assert.equal(writes.length, 0);
+});
+
+test('stop while starting cannot leave a registered service', async () => {
+  const { api, state } = fixture();
+  let stopping;
+  state.beforeShiftRead = () => { stopping = api.stopBackgroundTracking(); };
+  assert.equal(await api.startBackgroundTracking(shift, () => true), false);
+  await stopping;
+  assert.equal(state.started, false);
 });
 
 test('stopping while the task is verifying a shift prevents the fix from publishing', async () => {

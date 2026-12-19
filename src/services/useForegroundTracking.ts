@@ -80,9 +80,9 @@ export function useForegroundTracking(profile: Profile) {
       if (!available || enablingBackground.current || backgroundRequest.current !== request) return;
       const session = await restoreBackgroundTracking(uid, companyId);
       if (!mounted || backgroundRequest.current !== request) return;
-      if (session && shift.current.current && shift.current.id !== session.shiftId) {
-        await stopBackgroundTracking();
-        setBackgroundOn(false);
+      if (session && !shift.current.current) return;
+      if (session && shift.current.id !== session.shiftId) {
+        stop();
       } else {
         setBackgroundOn(!!session);
         if (session) enable();
@@ -92,6 +92,7 @@ export function useForegroundTracking(profile: Profile) {
       if (mounted) setBackgroundError('Could not verify Android background sharing.');
     }); };
     const unsubscribe = watchOpenShift(uid, (next, current) => {
+      const confirmed = shift.current.current;
       if (!current || next !== shift.current.id) stopWatch.current();
       if (current) {
         if (shift.current.id && shift.current.id !== next) stop();
@@ -100,7 +101,7 @@ export function useForegroundTracking(profile: Profile) {
       }
       shift.current.current = current;
       setShiftCurrent(current);
-      if (current && !next) restoreOnOpen();
+      if (current && (!confirmed || !next)) restoreOnOpen();
     }, () => {
       stop();
       shift.current.current = false;

@@ -59,7 +59,9 @@ export default function EmployeeManagement({ profile }: { profile: Profile }) {
   const [message, setMessage] = useState('');
   const [createError, setCreateError] = useState('');
   const [listMessage, setListMessage] = useState('Loading employees…');
-  useEffect(() => onSnapshot(query(collection(firebase!.db, 'users'), where('companyId', '==', profile.companyId), where('role', '==', 'employee')), snapshot => {
+  useEffect(() => onSnapshot(query(collection(firebase!.db, 'users'), where('companyId', '==', profile.companyId), where('role', '==', 'employee')),
+    { includeMetadataChanges: true }, snapshot => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
     setEmployees(snapshot.docs.map(item => ({ ...item.data(), uid: item.id } as Profile)));
     setListMessage(snapshot.empty ? 'No employees yet. Use Add Employee to create the first account.' : '');
   }, error => { setEmployees([]); setListMessage(`Unable to load employees (${error.code}). Check published Firestore rules and your company access.`); }), [profile.companyId]);

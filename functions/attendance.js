@@ -1,5 +1,6 @@
 const { Timestamp } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
+const { activeSession } = require('./policy');
 
 const attendanceDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit' });
 const locationRetentionMs = 30 * 24 * 60 * 60 * 1000;
@@ -32,7 +33,7 @@ async function recordAttendance({ auth, db, request }) {
   return db.runTransaction(async transaction => {
     const [member, state] = await transaction.getAll(db.collection('users').doc(uid), stateRef);
     const profile = member.data();
-    if (profile?.active !== true || profile.role !== 'employee' || typeof profile.companyId !== 'string' || !profile.companyId.trim()) {
+    if (!activeSession(profile, request.auth.token) || profile.role !== 'employee') {
       throw new HttpsError('permission-denied', 'An active employee account is required.');
     }
     const { companyId } = profile;

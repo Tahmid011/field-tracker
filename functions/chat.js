@@ -2,6 +2,7 @@ const { createHash } = require('node:crypto');
 const { FieldValue } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { decodeAttachment, mediaFile, saveMedia } = require('./chatMedia');
+const { activeSession } = require('./policy');
 
 const idPattern = /^[A-Za-z0-9]{20}$/;
 const privateIdPattern = /^[a-f0-9]{64}$/;
@@ -45,14 +46,19 @@ async function chat({ auth, db, storage, request }) {
     throw new HttpsError('unauthenticated', 'Sign in again to use chat.');
   }
   const input = request.data;
-  if (!input || !Object.hasOwn(actions, input.action) || Object.keys(input).some(key => !actions[input.action].includes(key))) {
+  if (!input || typeof input.action !== 'string' || !Object.hasOwn(actions, input.action) ||
+      Object.keys(input).some(key => !actions[input.action].includes(key))) {
     throw new HttpsError('invalid-argument', 'Invalid chat request.');
   }
   const userRef = db.doc(`users/${uid}`);
-  const profile = (await userRef.get()).data();
-  if (!profile?.active || !segment(profile.companyId) || !['employee', 'admin'].includes(profile.role)) {
-    throw new HttpsError('permission-denied', 'Active company membership is required.');
+  function verifiedProfile(snapshot) {
+    const profile = snapshot.data();
+    if (!activeSession(profile, request.auth.token) || !segment(profile.companyId)) {
+      throw new HttpsError('permission-denied', 'Active company membership is required.');
+    }
+    return profile;
   }
+  const profile = verifiedProfile(await userRef.get());
   const { companyId } = profile;
   const company = db.doc(`companies/${companyId}`);
 
@@ -72,7 +78,7 @@ async function chat({ auth, db, storage, request }) {
     const room = company.collection('privateChats').doc(id);
     await db.runTransaction(async tx => {
       const [self, peer, existing] = await tx.getAll(userRef, db.doc(`users/${peerUid}`), room);
-      if (!memberOf(self.data(), companyId, 'employee') || !memberOf(peer.data(), companyId, 'employee')) {
+      if (!memberOf(verifiedProfile(self), companyId, 'employee') || !memberOf(peer.data(), companyId, 'employee')) {
         throw new HttpsError('permission-denied', 'Private chat requires two active employees from the same company.');
       }
       if (!existing.exists) tx.create(room, { participants, createdAt: FieldValue.serverTimestamp() });
@@ -95,7 +101,7 @@ async function chat({ auth, db, storage, request }) {
     const marker = room.collection('readReceipts').doc(uid);
     return db.runTransaction(async tx => {
       const [self, group, receipt, previous] = await tx.getAll(userRef, room, unread, marker);
-      participants(self.data(), group.data(), uid, companyId, kind);
+      participants(verifiedProfile(self), group.data(), uid, companyId, kind);
       if (receipt.get('received') !== input.received || receipt.get('lastReceivedSequence') !== input.sequence) return { saved: false };
       if ((receipt.get('readThrough') ?? 0) < input.received) tx.update(unread, { readThrough: input.received });
       if ((previous.get('throughSequence') ?? 0) < input.sequence) {
@@ -110,7 +116,7 @@ async function chat({ auth, db, storage, request }) {
     const message = room.collection('messages').doc(messageId);
     const authorize = async () => {
       const [self, group, record] = await db.getAll(userRef, room, message);
-      participants(self.data(), group.data(), uid, companyId, kind);
+      participants(verifiedProfile(self), group.data(), uid, companyId, kind);
       const attachment = record.get('attachment');
       if (!attachment || record.get('removedAt')) throw new HttpsError('not-found', 'This attachment is unavailable.');
       return attachment;
@@ -131,7 +137,7 @@ async function chat({ auth, db, storage, request }) {
   let attachment;
   if (input.attachment) {
     const [self, group, existing] = await db.getAll(userRef, room, message);
-    const members = participants(self.data(), group.data(), uid, companyId, kind);
+    const members = participants(verifiedProfile(self), group.data(), uid, companyId, kind);
     if (existing.exists) return { id: message.id };
     if (kind === 'private') await requirePrivatePeer(db, members, uid, companyId);
     if (kind === 'group' && group.get('archivedAt')) throw new HttpsError('failed-precondition', 'This group is archived.');
@@ -141,7 +147,7 @@ async function chat({ auth, db, storage, request }) {
   }
   return db.runTransaction(async tx => {
     const [self, roomSnapshot, existing, sequence] = await tx.getAll(userRef, room, message, sequenceRef);
-    const sender = self.data();
+    const sender = verifiedProfile(self);
     const roomData = roomSnapshot.data();
     const members = participants(sender, roomData, uid, companyId, kind);
     if (existing.exists) return { id: message.id };
