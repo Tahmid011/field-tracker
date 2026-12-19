@@ -5,7 +5,7 @@ import { colors, radius, space, type } from '../ui/theme';
 import * as ImagePicker from 'expo-image-picker';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
-import { watchAttendanceEmployees, watchOpenShift } from '../services/attendance';
+import { watchAttendanceEmployees } from '../services/attendance';
 import {
   clearVisitDraft, createVisitDraft, loadVisitDraft, loadVisitPhoto, maxPhotoBytes, maxPhotos,
   submitVisit, visitDateRange, visitPhotoData, watchVisits,
@@ -15,9 +15,10 @@ const emptyFields: VisitFields = { storeName: '', address: '', notes: '' };
 const visitTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' });
 const pageSize = 25;
 
-function EmployeeVisitForm({ profile }: { profile: Profile }) {
-  const [shiftId, setShiftId] = useState<string | null>(null);
-  const [current, setCurrent] = useState(false);
+type VisitProps = { profile: Profile; confirmedShift: string | null | undefined };
+
+function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
+  const current = shiftId !== undefined;
   const [fields, setFields] = useState(emptyFields);
   const [photos, setPhotos] = useState<string[]>([]);
   const [draft, setDraft] = useState<VisitDraft | null>(null);
@@ -27,11 +28,6 @@ function EmployeeVisitForm({ profile }: { profile: Profile }) {
   const [shiftEnded, setShiftEnded] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const working = useRef(false);
-
-  useEffect(() => watchOpenShift(profile.uid, (id, confirmed) => {
-    setShiftId(id);
-    setCurrent(confirmed);
-  }, () => setCurrent(false)), [profile.uid]);
 
   useEffect(() => {
     let mounted = true;
@@ -275,7 +271,7 @@ function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile
   </>;
 }
 
-export default function StoreVisits({ profile, visible }: { profile: Profile; visible: boolean }) {
+export default function StoreVisits({ profile, visible, confirmedShift }: VisitProps & { visible: boolean }) {
   const [employees, setEmployees] = useState<Profile[]>([]);
   const [employeeUid, setEmployeeUid] = useState('');
   const [employeeError, setEmployeeError] = useState(false);
@@ -290,7 +286,7 @@ export default function StoreVisits({ profile, visible }: { profile: Profile; vi
     }, () => setEmployeeError(true));
   }, [profile, visible]);
   return <View style={[styles.content, !visible && styles.hidden]}>
-    {profile.role === 'employee' ? <EmployeeVisitForm profile={profile} /> : <Card>
+    {profile.role === 'employee' ? <EmployeeVisitForm profile={profile} confirmedShift={confirmedShift} /> : <Card>
       <Text style={type.heading}>Filter visits</Text>
       {employeeError && <Feedback tone="error">Employee filters could not load.</Feedback>}
       <ScrollView horizontal contentContainerStyle={styles.filters} keyboardShouldPersistTaps="handled">

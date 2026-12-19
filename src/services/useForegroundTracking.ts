@@ -6,7 +6,7 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { liveUpdateIntervalMs, publishLiveLocation } from './liveTracking';
+import { liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
@@ -21,7 +21,6 @@ export function useForegroundTracking(profile: Profile) {
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [backgroundError, setBackgroundError] = useState('');
   const stopWatch = useRef<() => void>(() => {});
-  const lastAttempt = useRef({ shiftId: '', time: 0 });
   const backgroundRequest = useRef(0);
   const shift = useRef<{ id: string | null; current: boolean }>({ id: null, current: false });
   const sharingEnabled = useRef(false);
@@ -88,9 +87,14 @@ export function useForegroundTracking(profile: Profile) {
         if (session) enable();
       }
     }
-    const restoreOnOpen = () => { void restore().catch(() => {
-      if (mounted) setBackgroundError('Could not verify Android background sharing.');
-    }); };
+    let restoring = false;
+    const restoreOnOpen = () => {
+      if (restoring) return;
+      restoring = true;
+      void restore().catch(() => {
+        if (mounted) setBackgroundError('Could not verify Android background sharing.');
+      }).finally(() => { restoring = false; });
+    };
     const unsubscribe = watchOpenShift(uid, (next, current) => {
       const confirmed = shift.current.current;
       if (!current || next !== shift.current.id) stopWatch.current();
@@ -101,7 +105,7 @@ export function useForegroundTracking(profile: Profile) {
       }
       shift.current.current = current;
       setShiftCurrent(current);
-      if (current && (!confirmed || !next)) restoreOnOpen();
+      if (current && !confirmed) restoreOnOpen();
     }, () => {
       stop();
       shift.current.current = false;
@@ -124,22 +128,32 @@ export function useForegroundTracking(profile: Profile) {
 
   useEffect(() => {
     if (!backgroundOn || !foreground) return;
+    let checking = false;
+    let disposed = false;
     const timer = setInterval(() => {
+      if (checking) return;
+      checking = true;
       void restoreBackgroundTracking(uid, companyId).then(session => {
-        if (!session) setBackgroundOn(false);
-      }).catch(() => setBackgroundError('Could not verify Android background sharing.'));
+        if (!disposed && !session) setBackgroundOn(false);
+      }).catch(() => {
+        if (!disposed) setBackgroundError('Could not verify Android background sharing.');
+      }).finally(() => { checking = false; });
     }, 10_000);
-    return () => clearInterval(timer);
+    return () => { disposed = true; clearInterval(timer); };
   }, [backgroundOn, foreground, uid, companyId]);
 
   useEffect(() => {
     if (role !== 'employee' || !enabled || !foreground || !shiftCurrent || !shiftId || backgroundOn || backgroundBusy) return;
-    const activeShift = shiftId;
+    const session = { uid, companyId, shiftId };
     let cancelled = false;
     let writing = false;
+    let checking = false;
+    const stillSharing = () => !cancelled && sharingEnabled.current && AppState.currentState === 'active' &&
+      shift.current.current && shift.current.id === session.shiftId;
     let subscription: Location.LocationSubscription | undefined;
     let providerCheck: ReturnType<typeof setInterval> | undefined;
     const cancel = () => {
+      if (cancelled) return;
       cancelled = true;
       clearInterval(providerCheck);
       subscription?.remove();
@@ -162,25 +176,18 @@ export function useForegroundTracking(profile: Profile) {
         pause('Location services are off. Turn them on, then turn sharing on again.');
         return;
       }
-      if (cancelled || AppState.currentState !== 'active') return;
+      if (!stillSharing()) return;
 
       subscription = await Location.watchPositionAsync({
         accuracy: Location.Accuracy.Balanced,
         timeInterval: liveUpdateIntervalMs,
         distanceInterval: 0,
         mayShowUserSettingsDialog: false,
-      }, async ({ coords, timestamp }) => {
-        if (cancelled || AppState.currentState !== 'active' || writing) return;
-        const now = Date.now();
-        const { latitude, longitude, accuracy } = coords;
-        if (accuracy === null || ![latitude, longitude, accuracy].every(Number.isFinite) ||
-            accuracy < 0 || accuracy > 10_000 || now - timestamp > liveUpdateIntervalMs) return;
-        if (lastAttempt.current.shiftId === activeShift && now - lastAttempt.current.time < liveUpdateIntervalMs) return;
-        lastAttempt.current = { shiftId: activeShift, time: now };
+      }, async fix => {
+        if (!stillSharing() || writing || !usableFix(fix, liveUpdateIntervalMs)) return;
         writing = true;
         try {
-          await publishLiveLocation(uid, companyId, activeShift, latitude, longitude, accuracy,
-            () => !cancelled && AppState.currentState === 'active');
+          await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
           if (!cancelled) setStatus('Sharing live location');
         } catch {
           if (!cancelled) setStatus('Location update failed. Waiting for the next GPS reading.');
@@ -193,12 +200,16 @@ export function useForegroundTracking(profile: Profile) {
         return;
       }
       providerCheck = setInterval(async () => {
+        if (checking || !stillSharing()) return;
+        checking = true;
         try {
           if (!await Location.hasServicesEnabledAsync() || !(await Location.getForegroundPermissionsAsync()).granted) {
             pause('Location services or permission is off. Check settings, then turn sharing on again.');
           }
         } catch {
           pause('GPS is unavailable. Check location settings, then turn sharing on again.');
+        } finally {
+          checking = false;
         }
       }, 10_000);
     }
@@ -213,6 +224,7 @@ export function useForegroundTracking(profile: Profile) {
     : !foreground ? 'Live sharing paused'
     : status;
   return {
+    confirmedShift: shiftCurrent ? shiftId : undefined,
     message, enabled, enable, stop, backgroundOn, backgroundError, backgroundBusy, enableBackground,
     canEnableBackground: backgroundAvailable && enabled && foreground && shiftCurrent && !!shiftId && !backgroundOn,
   };

@@ -125,7 +125,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       </Text>}
       {(tab === 'Visits' || tab === 'Notices') && sharing}
       {renderTabContent()}
-      <StoreVisits profile={profile} visible={tab === 'Visits'} />
+      <StoreVisits profile={profile} visible={tab === 'Visits'} confirmedShift={tracking.confirmedShift} />
     </ScrollView>
     <BottomTabs admin={admin} tab={tab} navigate={navigate} unread={noticeFeed.unread ?? 0} />
   </View>;

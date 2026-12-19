@@ -5,6 +5,8 @@ import ts from 'typescript';
 
 const source = readFileSync(new URL('../src/services/backgroundTracking.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+const liveSource = readFileSync(new URL('../src/services/liveTracking.ts', import.meta.url), 'utf8');
+const live = ts.transpileModule(liveSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const shift = { uid: 'worker', companyId: 'company', shiftId: 'shift' };
 
 function fixture(expoGo = false) {
@@ -29,7 +31,11 @@ function fixture(expoGo = false) {
       getBackgroundPermissionsAsync: async () => ({ granted: state.permission }),
       hasServicesEnabledAsync: async () => true,
       hasStartedLocationUpdatesAsync: async () => state.started,
-      startLocationUpdatesAsync: async (_name, registration) => { state.started = true; options = registration; },
+      startLocationUpdatesAsync: async (_name, registration) => {
+        assert.equal(state.started, false, 'duplicate native start');
+        state.started = true;
+        options = registration;
+      },
       stopLocationUpdatesAsync: async () => { state.started = false; },
     },
     'expo-task-manager': {
@@ -37,8 +43,18 @@ function fixture(expoGo = false) {
       defineTask: (_name, handler) => { task = handler; },
     },
     'firebase/firestore': {
-      doc: () => ({}),
+      doc: (_, collection, uid) => ({ collection, uid }),
+      serverTimestamp: () => state.now,
+      Timestamp: { fromMillis: n => n },
+      async runTransaction(_, callback) {
+        if (state.throttled) throw { code: 'permission-denied' };
+        return callback({ set: (ref, point) => {
+          assert.equal(ref.collection, 'liveLocations');
+          writes.push([ref.uid, point.companyId, point.shiftId, point.latitude, point.longitude, point.accuracy]);
+        } });
+      },
       getDocFromServer: async () => {
+        if (state.suspended) throw { code: 'permission-denied' };
         if (!state.online) throw { code: 'unavailable' };
         await state.beforeShiftRead?.();
         return { data: () => state.shift };
@@ -52,13 +68,9 @@ function fixture(expoGo = false) {
     '../config/firebase': {
       firebase: { db: {}, auth: { authStateReady: async () => {}, get currentUser() { return { uid: state.authUid }; } } },
     },
-    './liveTracking': {
-      publishLiveLocation: async (...args) => {
-        if (state.throttled) throw { code: 'permission-denied' };
-        if (args.at(-1)()) writes.push(args.slice(0, -1));
-      },
-    },
+    './liveTracking': {},
   };
+  new Function('require', 'exports', 'Date', live)(name => modules[name], modules['./liveTracking'], { now: () => state.now });
   const api = {};
   new Function('require', 'exports', 'Date', outputText)(name => {
     if (expoGo && name === 'expo-task-manager') assert.fail('Expo Go must not load the native task');
@@ -67,13 +79,42 @@ function fixture(expoGo = false) {
   const fix = (timestamp, latitude) => ({ timestamp, coords: { latitude, longitude: 90, accuracy: 10 } });
   return {
     api, state, writes, options: () => options,
-    deliver: () => task({ data: { locations: [fix(state.now, 23), fix(state.now - 500, 24)] } }),
+    fix, live: modules['./liveTracking'],
+    deliver: (locations = [fix(state.now, 23), fix(state.now - 500, 24)]) => task({ data: { locations } }),
   };
 }
 
 test('Expo Go skips the native task and leaves foreground sharing available', async () => {
   const { api } = fixture(true);
   assert.equal(await api.supportsBackgroundTracking(), false);
+});
+
+test('repeated starts reuse one native task and keep minute updates even when stationary', async () => {
+  const { api, state, writes, deliver, options } = fixture();
+  const start = () => api.startBackgroundTracking(shift, () => true);
+  assert.deepEqual(await Promise.all([start(), start()]), [true, true]);
+  assert.equal(options().timeInterval, 60_000);
+  for (let i = 0; i < 60; i++) {
+    await deliver();
+    state.now += options().timeInterval;
+  }
+  assert.equal(writes.length, 60);
+});
+
+test('mode handoff, stale batches and callback jitter preserve fresh updates', async () => {
+  const { api, state, writes, deliver, fix, live } = fixture();
+  await live.publishLiveLocation(shift, fix(state.now, 23), live.liveUpdateIntervalMs, () => true);
+  await api.startBackgroundTracking(shift, () => true);
+  await deliver();
+  assert.equal(writes.length, 1);
+  state.now += 59_500;
+  await deliver([fix(state.now - 61_000, 22)]);
+  await deliver([fix(state.now - 100, 24), fix(state.now, 95)]);
+  assert.deepEqual(writes.map(point => point[3]), [23, 24]);
+  state.now += 60_000;
+  state.suspended = true;
+  await deliver([]);
+  assert.equal(state.started, false);
 });
 
 test('background registration has a persistent notification and publishes only the newest fix per interval', async () => {
@@ -83,7 +124,7 @@ test('background registration has a persistent notification and publishes only t
   assert.equal(options().foregroundService.killServiceOnDestroy, true);
   await deliver();
   await deliver();
-  assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23, 90, 10]]);
+  assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23, 90, 80]]);
   state.now += 60_000;
   await deliver();
   assert.equal(writes.length, 2);
@@ -118,6 +159,7 @@ test('a foreground write just before switching modes does not stop background sh
 test('permission withdrawal, a different account, shift end and explicit stop cancel sharing', async () => {
   for (const interrupt of [
     ({ state }) => { state.permission = false; },
+    ({ state }) => { state.suspended = true; },
     ({ state }) => { state.authUid = 'other'; },
     ({ state }) => { state.changedEnvironment = true; },
     ({ state }) => { state.beforeShiftRead = () => { state.authUid = undefined; }; },

@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import ts from 'typescript';
+
+function fixture() {
+  const state = { now: 120_000, writes: [], timers: new Set(), starts: 0, stops: 0 };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const effects = [], slots = [];
+  let cursor, change, shift, position, tracking;
+  const react = {
+    useState(value) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = value;
+      return [slots[index], next => { slots[index] = next; }];
+    },
+    useRef(value) { return slots[cursor++] ??= { current: value }; },
+    useEffect(start, deps) {
+      const i = cursor++;
+      if (effects[i] && deps.every((value, j) => value === effects[i].deps[j])) return;
+      effects[i]?.stop?.();
+      effects[i] = { deps, stop: start() };
+    },
+  };
+  const AppState = { currentState: 'active', addEventListener(_, receive) { change = receive; return { remove() {} }; } };
+  const modules = {
+    react, 'react-native': { AppState },
+    './attendance': { watchOpenShift(_, receive, fail) { shift = receive; state.deny = fail; return () => {}; } },
+    './backgroundTracking': {
+      supportsBackgroundTracking: async () => false,
+      stopBackgroundTracking: async () => {},
+    },
+    'expo-location': {
+      Accuracy: { Balanced: 3 },
+      getForegroundPermissionsAsync: async () => ({ granted: !state.denied }),
+      hasServicesEnabledAsync: async () => true,
+      async watchPositionAsync(options, listener) {
+        state.starts++;
+        await state.beforeWatch?.();
+        state.interval = options.timeInterval;
+        position = listener;
+        return { remove() { state.stops++; } };
+      },
+    },
+    '../config/firebase': { firebase: { db: {}, auth: { currentUser: { uid: 'worker' } } } },
+    'firebase/firestore': {
+      doc: () => ({}), serverTimestamp: () => state.now, Timestamp: { fromMillis: n => n },
+      async runTransaction(_, callback) {
+        if (state.offline) throw new Error('offline');
+        return callback({ set: (_, point) => state.writes.push(point) });
+      },
+    },
+  };
+  for (const name of ['liveTracking', 'useForegroundTracking']) {
+    const source = readFileSync('src/services/' + name + '.ts', 'utf8');
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+    new Function('require', 'exports', 'Date', 'setInterval', 'clearInterval', outputText)(
+      id => modules[id], modules['./' + name] = {}, { now: () => state.now },
+      fn => { state.timers.add(fn); return fn; }, fn => state.timers.delete(fn));
+  }
+  function render() {
+    cursor = 0;
+    tracking = modules['./useForegroundTracking'].useForegroundTracking({ uid: 'worker', companyId: 'company', role: 'employee' });
+    return tracking;
+  }
+  render();
+  return {
+    state, render, shift, flush,
+    async start() { tracking.enable(); shift('shift', true); render(); await flush(); },
+    async app(next) { AppState.currentState = next; change(next); render(); await flush(); },
+    deliver: (latitude = 23, accuracy = 10, timestamp = state.now) =>
+      position({ timestamp, coords: { latitude, longitude: 90, accuracy } }),
+    unmount: () => effects.forEach(effect => effect.stop?.()),
+  };
+}
+
+test('one hour of foreground callbacks keeps moving updates and suppresses stationary writes', async () => {
+  for (const moving of [false, true]) {
+    const f = fixture();
+    await f.start();
+    assert.equal(f.state.interval, 40_000);
+    for (let t = 0; t < 3_600_000; t += f.state.interval) {
+      await f.deliver(23 + (moving ? t / 10_000_000 : (t / f.state.interval % 2) * 0.0002));
+      f.state.now += f.state.interval;
+    }
+    assert.equal(f.state.writes.length, moving ? 90 : 45);
+    for (const [i, point] of f.state.writes.entries()) {
+      if (i) assert.ok(point.updatedAt - f.state.writes[i - 1].updatedAt < 120_000);
+    }
+    assert.equal(f.state.starts, 1);
+    f.unmount();
+    assert.equal(f.state.stops, 1);
+    assert.equal(f.state.timers.size, 0);
+  }
+});
+
+test('small drift across a rounding boundary waits for the heartbeat but real movement does not', async () => {
+  const { start, deliver, state } = fixture();
+  await start();
+  await deliver(23.00049);
+  state.now += 40_000;
+  await deliver(23.00051);
+  assert.equal(state.writes.length, 1);
+  state.now += 40_000;
+  await deliver(23.00051);
+  state.now += 40_000;
+  await deliver(23.002);
+  assert.deepEqual(state.writes.map(p => p.latitude), [23, 23.001, 23.002]);
+});
+
+test('permission withdrawal stops polling and ignores subsequent fixes', async () => {
+  const f = fixture();
+  await f.start();
+  f.state.denied = true;
+  for (const tick of f.state.timers) await tick();
+  await f.deliver();
+  assert.equal(f.state.writes.length, 0);
+  assert.equal(f.state.stops, 1);
+  assert.equal(f.state.timers.size, 0);
+});
+
+test('weak, stale and offline fixes cannot block a fresh improvement or replay after reconnect', async () => {
+  const { start, deliver, state } = fixture();
+  await start();
+  await deliver(23, null);
+  await deliver(23, 11000);
+  await deliver(23, 10, state.now - 41000);
+  await deliver(91);
+  await deliver(23, 10, NaN);
+  assert.equal(state.writes.length, 0);
+  await deliver(23, 300);
+  state.now += 40000;
+  await deliver(23, 15);
+  assert.deepEqual(state.writes.map(p => p.accuracy), [300, 80]);
+  state.now += 40000;
+  state.offline = true;
+  await deliver(24);
+  state.offline = false;
+  state.now += 40000;
+  await deliver(25);
+  assert.deepEqual(state.writes.map(p => p.latitude), [23, 23, 25]);
+});
+
+test('foreground watches require consent and server confirmation, pause off-screen and clean up once', async () => {
+  const f = fixture();
+  f.shift('shift', true);
+  f.render();
+  await f.flush();
+  assert.equal(f.state.starts, 0);
+  f.shift('shift', false);
+  f.render().enable();
+  assert.equal(f.render().confirmedShift, undefined);
+  await f.flush();
+  assert.equal(f.state.starts, 0);
+  f.shift('shift', true);
+  assert.equal(f.render().confirmedShift, 'shift');
+  await f.flush();
+  await f.app('background');
+  await f.deliver();
+  assert.equal(f.state.timers.size, 0);
+  await f.app('active');
+  await f.deliver();
+  assert.equal(f.state.starts, 2);
+  assert.equal(f.state.writes.length, 1);
+  f.shift(null, true);
+  assert.equal(f.render().confirmedShift, null);
+  f.shift('next', true);
+  f.render();
+  await f.flush();
+  assert.equal(f.state.starts, 2);
+  assert.equal(f.state.stops, 2);
+  assert.equal(f.state.timers.size, 0);
+});
+
+test('pending watch setup and late callbacks cannot outlive stop, denial or unmount', async () => {
+  for (const cancel of [f => f.render().stop(), f => f.state.deny(), f => f.unmount()]) {
+    const f = fixture();
+    let release;
+    f.state.beforeWatch = () => new Promise(resolve => { release = resolve; });
+    await f.start();
+    cancel(f);
+    release();
+    await f.flush();
+    await f.deliver();
+    assert.equal(f.state.writes.length, 0);
+    assert.equal(f.state.stops, 1);
+    assert.equal(f.state.timers.size, 0);
+  }
+});
