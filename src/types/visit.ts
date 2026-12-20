@@ -19,4 +19,5 @@ export type StoreVisit = VisitFields & {
   createdAt: Timestamp;
   location: AttendanceLocation;
   photoTypes: string[];
+  photoFilenames?: string[];
 };

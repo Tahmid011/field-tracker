@@ -3,6 +3,7 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
 const { createHash } = require('node:crypto');
 const { activeSession } = require('./policy');
+const { visitPhotoNames } = require('./visitPhotoNames');
 
 // Existing receipts and downloads can still reference the former 5 MiB limit.
 const uploadLimit = 500_000;
@@ -88,7 +89,9 @@ async function handleVisit({ auth, db, storage, request, trace }) {
     if (!validIndex || input.index >= visit.photoTypes.length) throw new HttpsError('not-found', 'Photo not found.');
     const [bytes] = await photoFile(visit.employeeUid, input.index, visit.photoKeys[input.index]).download();
     authorizePhoto((await profileRef.get()).data());
-    return { image: bytes.toString('base64'), contentType: visit.photoTypes[input.index] };
+    const filename = visit.photoFilenames?.[input.index] ??
+      visitPhotoNames(input.visitId, visit, visit.createdAt.toDate())[input.index];
+    return { image: bytes.toString('base64'), contentType: visit.photoTypes[input.index], filename };
   }
 
   if (profile.role !== 'employee') throw new HttpsError('permission-denied', 'An employee account is required.');
@@ -184,12 +187,17 @@ async function handleVisit({ auth, db, storage, request, trace }) {
       throw new HttpsError('permission-denied', 'Visit ID unavailable.');
     }
     assertOpenShift(state.data(), shift.data(), uid, companyId, shiftId);
-    transaction.create(visitRef, {
+    const record = {
       companyId, employeeUid: uid, shiftId,
       employeeId: member.employeeId ?? null, employeeName: member.displayName ?? null,
       department: member.department ?? null, designation: member.designation ?? null,
       storeName, address, notes, location: { latitude, longitude, accuracy }, photoTypes, photoKeys,
       createdAt: FieldValue.serverTimestamp(),
+    };
+    // Firestore's transaction read time is available before the commit timestamp.
+    transaction.create(visitRef, {
+      ...record,
+      photoFilenames: visitPhotoNames(input.visitId, record, currentProfile.readTime.toDate()),
     });
   });
   return { saved: true };

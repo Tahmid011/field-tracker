@@ -90,7 +90,9 @@ test('visit requires an open shift, validates photos, and finalizes once across 
   await rejected(call, submit(), 'failed-precondition');
   await call(upload(1));
   const started = Date.now();
-  const results = await Promise.all([call(submit()), call(submit())]);
+  const results = await Promise.all([1, 2].map(() => call(submit({
+    employeeId: 'Spoof', photoFilenames: ['fake.jpg'], createdAt: 0,
+  }))));
   assert.ok(results.every(result => result.data.saved));
   const visit = (await getDoc(doc(db, 'visits', visitId))).data();
   assert.equal(visit.storeName, 'Mirpur Market');
@@ -101,10 +103,13 @@ test('visit requires an open shift, validates photos, and finalizes once across 
   assert.equal(visit.shiftId, shiftId);
   assert.ok(visit.createdAt.toMillis() >= started - 1000);
   assert.deepEqual(visit.photoTypes, ['image/png', 'image/png']);
+  assert.match(visit.photoFilenames[0], /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_EMP-42_MirpurMarket_phase4Visit000000001_01\.png$/);
+  assert.equal(visit.photoFilenames[1], visit.photoFilenames[0].replace('_01.', '_02.'));
   await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'attendance', shiftId), {
     companyId: 'alpha', employeeUid: uid, checkOutAt: new Date(),
   }));
-  assert.equal((await call(submit())).data.saved, true);
+  assert.equal((await call(submit({ storeName: 'Changed' }))).data.saved, true);
+  assert.deepEqual((await getDoc(doc(db, 'visits', visitId))).data().photoFilenames, visit.photoFilenames);
   assert.deepEqual((await call(recover)).data, { saved: true });
   await rejected(call, { ...upload(0), visitId: 'phase4Visit000000002' }, 'failed-precondition');
   assert.equal((await getDocs(query(collection(db, 'visits'), where('companyId', '==', 'alpha'), where('employeeUid', '==', uid)))).size, 1);
@@ -116,7 +121,7 @@ test('visit records and photos are visible only to their owner and active compan
     const result = await user.call(photo);
     assert.equal(result.data.image, png);
     assert.equal(result.data.contentType, 'image/png');
-    assert.ok((await getDoc(doc(user.db, 'visits', visitId))).exists());
+    assert.equal(result.data.filename, (await getDoc(doc(user.db, 'visits', visitId))).data().photoFilenames[0]);
     await assertFails(setDoc(doc(user.db, 'visits', visitId), { companyId: 'alpha' }));
   }
   const queryFor = db => query(collection(db, 'visits'), where('companyId', '==', 'alpha'));
