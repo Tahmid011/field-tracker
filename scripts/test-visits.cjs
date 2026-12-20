@@ -19,7 +19,7 @@ const result = spawnSync(process.execPath, [
     ...(existsSync(cachedEmulators) ? { FIREBASE_EMULATORS_PATH: cachedEmulators } : {}),
     TEMP: temp, TMP: temp, TMPDIR: temp, FIREBASE_DEBUG_PATH: temp,
     FIREBASE_FUNCTIONS_DISCOVERY_OUTPUT_PATH: 'true',
-    FUNCTIONS_DISCOVERY_TIMEOUT: '90',
+    FUNCTIONS_DISCOVERY_TIMEOUT: '210',
   },
 });
 if (result.error) throw result.error;

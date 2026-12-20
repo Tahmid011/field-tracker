@@ -49,6 +49,12 @@ function requireLocalServices() {
 }
 
 // Load Firestore and the handlers on invocation so callable discovery can finish on a cold start.
+exports.submitExpense = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
+  requireLocalServices();
+  const { getFirestore } = require('firebase-admin/firestore');
+  return require('./expenses').submitExpense({ auth, db: getFirestore(), request });
+});
+
 exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
   requireLocalServices();
   const { getFirestore } = require('firebase-admin/firestore');

@@ -26,6 +26,7 @@ function Shortcuts({ admin, navigate }: { admin: boolean; navigate: Navigate }) 
         <Text style={styles.shortcutText}>{label}</Text>
       </Pressable>)}
     </View>
+    <Action secondary icon="calendar" label={admin ? 'Employee Expenses' : 'Expenses'} onPress={() => navigate('Expenses')} />
   </View>;
 }
 

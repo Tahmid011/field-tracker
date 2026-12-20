@@ -189,6 +189,18 @@ service cloud.firestore {
       // All membership changes go through the Admin SDK on trusted infrastructure.
       allow write: if false;
     }
+    function expenseReader() {
+      return active() && resource.data.companyId == member().companyId &&
+        (member().role == 'admin' || resource.data.employeeUid == request.auth.uid);
+    }
+    match /expenses/{expenseId} {
+      allow read: if expenseReader();
+      allow write: if false;
+      match /revisions/{requestId} {
+        allow read: if expenseReader();
+        allow write: if false;
+      }
+    }
     match /visits/{visitId} {
       allow read: if active() && resource.data.companyId == member().companyId &&
         (member().role == 'admin' || (member().role == 'employee' && resource.data.employeeUid == request.auth.uid));

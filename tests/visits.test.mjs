@@ -42,7 +42,8 @@ async function session(name, role, companyId, active = true) {
   await signInWithEmailAndPassword(auth, email, password);
   const functions = getFunctions(app);
   connectFunctionsEmulator(functions, '127.0.0.1', port);
-  return { uid, auth, call: httpsCallable(functions, 'storeVisit'), exportJob: httpsCallable(functions, 'storePhotoExport'),
+  const options = { timeout: 240000 }; // Include Windows emulator worker startup.
+  return { uid, auth, call: httpsCallable(functions, 'storeVisit', options), exportJob: httpsCallable(functions, 'storePhotoExport', options),
     db: env.authenticatedContext(uid).firestore() };
 }
 
@@ -237,4 +238,9 @@ test('private photo exports paginate tied timestamps, enforce ownership and clea
   } finally {
     await deleteApp(server);
   }
+});
+
+test('employee expense submissions, corrections, audit security and company pagination', async () => {
+  const { checkExpenses } = await import('./expenses.integration.mjs');
+  await checkExpenses(env, users);
 });

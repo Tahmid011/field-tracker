@@ -15,10 +15,7 @@ const mime = {
 const accessError = 'Active Company Admin access is required. Refresh your session and try again.';
 const pageSize = 250;
 
-export async function exportAttendance(profile: Profile, start: string, end: string, employeeUid: string,
-  format: keyof typeof mime, progress: (message: string) => void, cancelled: () => boolean) {
-  const days = reportDays(start, end);
-  if (!days.length) throw new Error('Choose 1–90 calendar days, including both dates.');
+export function reportAccess(profile: Profile, cancelled: () => boolean) {
   const check = () => {
     if (cancelled() || profile.role !== 'admin' || !profile.active || !profile.companyId) throw new Error(accessError);
     requireTransferProfile(profile);
@@ -33,6 +30,14 @@ export async function exportAttendance(profile: Profile, start: string, end: str
       throw new Error(accessError);
     }
   }
+  return { check, verifyAdmin, db };
+}
+
+export async function exportAttendance(profile: Profile, start: string, end: string, employeeUid: string,
+  format: keyof typeof mime, progress: (message: string) => void, cancelled: () => boolean) {
+  const days = reportDays(start, end);
+  if (!days.length) throw new Error('Choose 1–90 calendar days, including both dates.');
+  const { check, verifyAdmin, db } = reportAccess(profile, cancelled);
   async function pages(path: 'attendance' | 'users', filters: QueryConstraint[], visit: (row: QueryDocumentSnapshot) => void) {
     let last: QueryDocumentSnapshot | undefined;
     while (true) {
@@ -71,6 +76,11 @@ export async function exportAttendance(profile: Profile, start: string, end: str
   }
   progress('Preparing attendance report…');
   const bytes = await reportBytes(attendanceTables(days, roster, shifts), format, check);
+  return saveReport('Attendance', start, end, format, bytes, progress, check, verifyAdmin);
+}
+
+export async function saveReport(kind: 'Attendance' | 'Expenses', start: string, end: string, format: keyof typeof mime,
+  bytes: Uint8Array, progress: (message: string) => void, check: () => void, verifyAdmin: () => Promise<void>) {
   check();
   progress('Choose a private folder for your report.');
   let folder: Directory;
@@ -82,7 +92,7 @@ export async function exportAttendance(profile: Profile, start: string, end: str
   // The picker can stay open across suspension, logout or a change of account.
   await verifyAdmin();
   progress('Saving report…');
-  const name = `FieldTrack-Attendance-${start}-to-${end}-${Date.now()}.${format}`;
+  const name = `FieldTrack-${kind}-${start}-to-${end}-${Date.now()}.${format}`;
   try {
     const file = folder.createFile(name, mime[format]);
     try {

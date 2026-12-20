@@ -6,7 +6,7 @@ import { colors, radius, space, type } from './theme';
 
 export const routeIcons = {
   Home: 'home', Attendance: 'clock', Visits: 'store', Notices: 'notice', Chat: 'chat',
-  'Live Tracking': 'gps', Admin: 'team', Notifications: 'bell',
+  'Live Tracking': 'gps', Admin: 'team', Notifications: 'bell', Expenses: 'calendar',
 } as const satisfies Record<string, IconName>;
 export type Tab = keyof typeof routeIcons;
 export type Navigate = (tab: Tab) => void;
@@ -84,7 +84,7 @@ function Sheet({ visible, close, children }: { visible: boolean; close: () => vo
   </Modal>;
 }
 
-const extraTabs: Tab[] = ['Notices', 'Live Tracking', 'Admin'];
+const extraTabs: Tab[] = ['Notices', 'Expenses', 'Live Tracking', 'Admin'];
 
 export function BottomTabs({ admin, tab, navigate, unread }: {
   admin: boolean; tab: Tab; navigate: Navigate; unread: number;
@@ -113,7 +113,7 @@ export function BottomTabs({ admin, tab, navigate, unread }: {
       {extraTabs.map(item => <Pressable key={item} accessibilityRole="button" style={styles.menuRow}
         onPress={() => { setMore(false); navigate(item); }}>
         <Icon name={routeIcons[item]} />
-        <Text style={[type.label, { flex: 1 }]}>{item === 'Admin' ? 'Admin · Employees' : item}</Text>
+        <Text style={[type.label, { flex: 1 }]}>{item === 'Admin' ? 'Admin · Employees' : item === 'Expenses' ? 'Employee Expenses' : item}</Text>
         {item === 'Notices' && unread > 0 && <Text style={type.link}>{unread} unread</Text>}
         <Icon name="arrow" size={18} color={colors.muted} />
       </Pressable>)}

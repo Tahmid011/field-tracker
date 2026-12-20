@@ -25,7 +25,7 @@ export function reportDays(start: string, end: string) {
   return Array.from({ length: count }, (_, i) => offsetDay(start, i));
 }
 
-type NumberCell = { format: 'date' | 'timestamp' | 'duration'; value: number; text: string };
+type NumberCell = { format: 'date' | 'timestamp' | 'duration' | 'bdt'; value: number; text: string };
 export type ReportCell = string | number | NumberCell;
 export type ReportTable = {
   title: string;
@@ -35,11 +35,11 @@ export type ReportTable = {
   total?: ReportCell[];
 };
 
-function date(key: string): NumberCell {
+export function date(key: string): NumberCell {
   return { format: 'date', value: dayNumber(key) + 25569, text: key };
 }
 
-function timestamp(at: AttendanceShift['checkInAt']): NumberCell {
+export function timestamp(at: AttendanceShift['checkInAt']): NumberCell {
   const parts = Object.fromEntries(wallClock.formatToParts(at.toDate()).map(p => [p.type, p.value]));
   const { year, month, day, hour, minute, second } = parts;
   const text = `${year}-${month}-${day} ${hour}:${minute}:${second}`;

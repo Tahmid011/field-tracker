@@ -16,6 +16,8 @@ import StoreVisits from './StoreVisits';
 import Notices from './Notices';
 import Chat from './Chat';
 import Notifications from './Notifications';
+import EmployeeExpenses from './EmployeeExpenses';
+import CompanyExpenses from './CompanyExpenses';
 
 function Sharing({ tracking, compact }: { tracking: ReturnType<typeof useForegroundTracking>; compact?: boolean }) {
   const [expanded, setExpanded] = useState(false);
@@ -83,6 +85,9 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
           <EmployeeAttendance profile={profile} onCheckout={tracking.stop}>{sharing}</EmployeeAttendance>;
       case 'Live Tracking':
         return admin && <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
+      case 'Expenses':
+        return admin ? <CompanyExpenses profile={profile} /> : <EmployeeExpenses profile={profile}
+          toTop={() => scroll.current?.scrollTo({ y: 0, animated: false })} />;
       case 'Notices':
         return <Notices profile={profile} feed={noticeFeed} initialNotice={target?.kind === 'notice' ? target.id : undefined} />;
       case 'Notifications':
@@ -125,7 +130,8 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     <ScrollView ref={scroll} style={[styles.main, tab === 'Chat' && styles.hidden]}
       contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {tab !== 'Home' && tab !== 'Chat' && <Text accessibilityRole="header" style={type.title}>
-        {tab === 'Admin' ? 'Employee management' : tab === 'Visits' && admin ? 'Admin visits' : tab}
+        {tab === 'Admin' ? 'Employee management' : tab === 'Visits' && admin ? 'Admin visits' :
+          tab === 'Expenses' && admin ? 'Employee Expenses' : tab}
       </Text>}
       {(tab === 'Visits' || tab === 'Notices') && sharing}
       {renderTabContent()}

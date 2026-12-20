@@ -12,6 +12,8 @@ Phase 4 adds employee store visits and company visit history. See [Pixel 7 store
 
 Phase 9C adds admin [store photo ZIP exports](PHOTO_EXPORT.md) with employee folders, CSV manifests and expiring downloads.
 
+Phase 9D adds [employee expenses and company expense reports](EXPENSES.md) with audited corrections and Excel and CSV exports.
+
 Phase 5 adds company notices and unread counts. See [Pixel 7 notice testing](DEVELOPMENT_SETUP.md#phase-5-notices-on-pixel-7).
 
 Phase 6 adds private employee messages, group chat, photo sharing, voice messages, private read receipts, and in-app chat and notice notifications. See [Pixel 7 chat testing](DEVELOPMENT_SETUP.md#phase-6-chat-on-pixel-7) and [notification testing](DEVELOPMENT_SETUP.md#phase-6-stage-3-notifications-on-pixel-7).
