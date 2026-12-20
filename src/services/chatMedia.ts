@@ -16,7 +16,7 @@ export async function pickChatPhoto(camera: boolean, crop = false): Promise<Loca
 // replace the pointer only after the optimized file has been saved.
 export async function upgradePendingPhoto(uri: string, id: string) {
   const preview = await optimizePhoto(uri);
-  try { return persistPhoto(preview, 'chat-' + id); }
+  try { return await persistPhoto(preview, 'chat-' + id); }
   finally { removePhoto(preview); }
 }
 
@@ -29,13 +29,13 @@ export function removeLocalChatFile(uri: string) {
   }
 }
 
-export function persistChatAttachment(attachment: LocalChatAttachment, id: string): LocalChatAttachment {
-  if (attachment.kind === 'photo') return { ...attachment, uri: persistPhoto(attachment.uri, 'chat-' + id) };
+export async function persistChatAttachment(attachment: LocalChatAttachment, id: string): Promise<LocalChatAttachment> {
+  if (attachment.kind === 'photo') return { ...attachment, uri: await persistPhoto(attachment.uri, 'chat-' + id) };
   const source = new File(attachment.uri);
   if (!source.exists) throw new Error('The selected file is unavailable. Choose or record it again.');
   if (source.size < 1 || source.size > maxVoiceBytes) throw new Error('Recordings must be 5 MB or smaller.');
   const destination = new File(Paths.document, `fieldtrack-chat-${id}.m4a`);
-  source.copy(destination);
+  await source.copy(destination);
   return { ...attachment, uri: destination.uri };
 }
 
@@ -51,12 +51,12 @@ export async function encodeChatAttachment(attachment: LocalChatAttachment) {
   return file.base64();
 }
 
-export function cacheChatMedia(id: string, data: string, contentType: string) {
+export async function cacheChatMedia(id: string, data: string, contentType: string) {
   const extension = contentType === 'audio/mp4' ? 'm4a' : contentType === 'image/png' ? 'png' : 'jpg';
   const file = new File(Paths.cache, `fieldtrack-chat-${id}-${Date.now()}.${extension}`);
   file.create({ overwrite: true });
   try {
-    file.write(data, { encoding: 'base64' });
+    await file.write(data, { encoding: 'base64' });
     return file.uri;
   } catch (error) {
     removeLocalChatFile(file.uri);

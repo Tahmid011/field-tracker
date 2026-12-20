@@ -84,39 +84,65 @@ If Firebase CLI reports a Windows rename error while exporting, check the `fireb
 
 ## Physical Android phone on Windows USB
 
-Keep the existing `.env`. Enable USB debugging, authorize the Windows PC on the phone, and stop any previous Expo session.
+### Phase 8F · Samsung Android QA
 
-1. In terminal 1, start Firebase and wait for all four emulators and `manageEmployee` to load.
+Use the project root in Windows PowerShell. Keep the existing .env, emulator data and backups. Use dedicated test accounts and synthetic records. Don't run the seed or reset scripts. The older start-expo-usb.bat launches Expo Go. Full background and media QA needs a compatible FieldTrack **development client** with expo-location, expo-task-manager, expo-image-manipulator, expo-image-picker, expo-audio and expo-file-system.
 
-   ```powershell
-   .\start-emulators.bat
-   ```
+**Terminal 1** · Unlock the phone, enable USB debugging, connect a data cable and accept the PC authorization prompt. Select the Samsung serial with status device, even if an emulator is also running.
 
-2. In terminal 2, seed the local admin if needed, check that ADB shows the phone as `device`, then forward the four ports.
+```powershell
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb devices -l
+$serial = Read-Host 'Samsung serial from the device list'
+& $adb -s $serial shell getprop ro.product.manufacturer
+& $adb -s $serial shell getprop ro.product.cpu.abilist
+& $adb -s $serial shell pm path com.example.fieldtrack
+```
 
-   ```powershell
-   .\seed-emulator.bat
-   adb devices
-   adb reverse tcp:9099 tcp:9099
-   adb reverse tcp:8080 tcp:8080
-   adb reverse tcp:5001 tcp:5001
-   adb reverse tcp:9199 tcp:9199
-   adb reverse --list
-   ```
+Stop if the package is missing, the APK lacks a matching ABI, or the client predates the native image manipulator. Obtain a current compatible development APK before full QA. A matching version number alone is insufficient. Do not uninstall the app or clear its storage.
 
-   With multiple devices attached, use `adb -s SERIAL reverse ...` with the phone's serial from `adb devices`.
+Reuse the existing Firebase suite. The project launcher checks a running suite and uses a verified backup on cold start. Stop on a verification error. Port 8092 is reserved here for a separate USB Metro. Use a different free port consistently if necessary.
 
-3. In terminal 3, start Expo and scan its QR code in Expo Go. Expo uses the tunnel for Metro while Firebase uses USB.
+```powershell
+.\start-emulators.bat
+if ($LASTEXITCODE -ne 0) { throw 'Check Firebase before continuing' }
+& $adb -s $serial reverse --list
+foreach ($port in 9099,8080,5001,9199,8092) {
+  & $adb -s $serial reverse "tcp:$port" "tcp:$port"
+  if ($LASTEXITCODE -ne 0) { throw "USB reverse failed on $port" }
+}
+& $adb -s $serial reverse --list
+```
 
-   ```powershell
-   .\start-expo-usb.bat
-   ```
+**Terminal 2** · Start only Metro. Keep it open. If prompted to change ports, decline and check the mappings.
 
-4. Check that the sign-in screen shows `Firebase usb`, `fieldtrack-mostafa`, and `127.0.0.1`. Sign in as `admin.local@fieldtrack.local` using the seed output. Open **Employee management**, create an employee with a unique test email, and confirm the employee appears in the list while the admin remains signed in. Sign out and test the new employee's temporary password. Confirm the employee cannot open **Employee management**. Check the Firebase Emulator UI for the new Auth user and matching Firestore profile.
+```powershell
+$env:EXPO_PUBLIC_FIREBASE_MODE = 'usb'
+$env:EXPO_PUBLIC_FIREBASE_PROJECT_ID = 'fieldtrack-mostafa'
+npx.cmd expo start --dev-client --localhost --port 8092
+```
 
-5. To check Storage connectivity, open `http://127.0.0.1:9199/` on the phone. An HTTP response confirms the port is reachable. The Storage rules test is listed below.
+**Terminal 1** · Once Metro is ready, launch the installed client.
 
-Run the ADB reverse commands again after reconnecting if the mappings are missing. You can switch back to Wi-Fi by stopping Expo and using the Wi-Fi launcher below.
+```powershell
+& $adb -s $serial shell am start -W -a android.intent.action.VIEW -d 'exp+fieldtrack://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8092' com.example.fieldtrack
+```
+
+Confirm **Firebase usb**, **fieldtrack-mostafa** and **127.0.0.1** in the development startup log or sign-in screen before submitting anything. Stop if production appears. Allow Local Network if Android requests it. Repeat the reverse mappings after reconnecting. Stop only the USB Metro with Ctrl+C after testing.
+
+### Manual checklist · leave unchecked until observed
+
+Record model, Android / One UI version, app build, battery mode, timestamps and any failures. Use a second authorized client for admin checks.
+
+- [ ] **Attendance** · Deny then allow precise location. Check in with a fresh fix within 100 m. Verify one entry with server time in employee and admin history.
+- [ ] **Sharing** · Opt in during the shift. Observe at least two update opportunities in the foreground and two with the screen locked after granting background location and notifications. Compare admin timestamps against the five-minute target. Check the persistent Android notification, no employee cadence banner and the stop control in Profile & settings. Record delays under normal Samsung battery settings.
+- [ ] **Visits** · Try camera, crop and large gallery images. Submit one and four photos. Verify readability, orientation, each new image below 500,000 bytes, intact originals and correct admin history.
+- [ ] **Expenses** · Submit ৳10.10 and ৳0.20 on the same day. Check ৳10.30, invalid amounts, other-employee isolation, correction history and matching admin totals.
+- [ ] **Excel / CSV** · Save and reopen attendance and expense reports from Android Files. Check today, 7, 30, 90 days, custom boundaries, employee and category filters, all pages, Dhaka dates, totals and sharing.
+- [ ] **ZIP** · With an existing admin test account, keep the emulator export panel open. Check single and multiple parts where fixtures exist, cancel and retry, inspect employee folders, numbered names, historical files and each manifest. Never delete source photos to simulate a missing file.
+- [ ] **Chat** · Test direct and group text, image preview, voice permission denial, recording, playback, unread counts and account isolation.
+- [ ] **Offline** · With USB connected, remove just the phone's Functions mapping using `& $adb -s $serial reverse --remove tcp:5001`. Try a test submission, restore with `& $adb -s $serial reverse tcp:5001 tcp:5001` and retry. Check for duplicates. Repeat for Firestore on 8080 to check offline report failure and stale admin location at eight minutes without a fresh fix. Restore all mappings. Airplane mode alone can leave USB active.
+- [ ] **Stop** · Stop sharing, verify notification removal and no further reports. Test permission revocation, then check out and verify server time, elapsed duration and stopped tracking. Sign out of test accounts.
 
 ## Physical Android phone on Windows Wi-Fi
 

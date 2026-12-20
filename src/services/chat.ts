@@ -195,7 +195,7 @@ export async function queueChatMessage(profile: Profile, room: ChatRoom, input: 
     const saved = await readOutbox(key);
     if (saved) return saved;
     const id = doc(messages(profile, room)).id;
-    const pending: PendingChatMessage = { id, text, ...(attachment && { attachment: persistChatAttachment(attachment, id) }) };
+    const pending: PendingChatMessage = { id, text, ...(attachment && { attachment: await persistChatAttachment(attachment, id) }) };
     try {
       await AsyncStorage.setItem(key, JSON.stringify(pending));
     } catch (error) {

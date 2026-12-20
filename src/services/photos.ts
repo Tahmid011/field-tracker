@@ -58,11 +58,11 @@ function checkedPhoto(uri: string) {
   return file;
 }
 
-export function persistPhoto(uri: string, name: string) {
+export async function persistPhoto(uri: string, name: string) {
   const source = checkedPhoto(uri);
   const target = new File(Paths.document, `fieldtrack-${name}.jpg`);
   try {
-    source.copy(target);
+    await source.copy(target);
     if (target.size !== source.size) throw new Error('Photo copy incomplete. Check device storage.');
     return target.uri;
   } catch (error) {

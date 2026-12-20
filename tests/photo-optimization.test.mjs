@@ -16,7 +16,15 @@ function fixture(sizes) {
     constructor(...parts) { this.uri = parts.join('/'); }
     get exists() { return files.has(this.uri); }
     get size() { return files.get(this.uri)?.length; }
-    copy(other) { files.set(other.uri, files.get(this.uri)); }
+    async copy(other) {
+      await new Promise(resolve => setImmediate(resolve));
+      files.set(other.uri, files.get(this.uri));
+    }
+    create() { files.set(this.uri, Buffer.alloc(0)); }
+    async write(data, options) {
+      await new Promise(resolve => setImmediate(resolve));
+      files.set(this.uri, Buffer.from(data, options.encoding));
+    }
     delete() { files.delete(this.uri); }
     async base64() { return files.get(this.uri).toString('base64'); }
   }
@@ -26,7 +34,7 @@ function fixture(sizes) {
     return { assets: [{ uri: 'original', fileSize: files.get('original').length }] };
   };
   const mocks = {
-    'expo-file-system': { File, Paths: { document: 'private' } },
+    'expo-file-system': { File, Paths: { document: 'private', cache: 'cache' } },
     'expo-image-picker': { launchImageLibraryAsync: pick, launchCameraAsync: pick,
       requestCameraPermissionsAsync: async () => ({ granted: true }) },
     'expo-image-manipulator': {
@@ -67,6 +75,17 @@ function fixture(sizes) {
   state.setTransferProfile(profile);
   return state;
 }
+
+test('voice outbox and downloaded attachments are readable before their URIs are returned', async () => {
+  const f = fixture([]);
+  const voice = Buffer.from('recording');
+  f.files.set('recording', voice);
+  const message = await f.queueChatMessage(f.profile, { kind: 'private', id: 'room' }, '',
+    { kind: 'voice', uri: 'recording', durationMs: 1500 });
+  assert.deepEqual(f.files.get(message.attachment.uri), voice);
+  const uri = await f.cacheChatMedia('received', voice.toString('base64'), 'audio/mp4');
+  assert.deepEqual(f.files.get(uri), voice);
+});
 
 test('camera and gallery optimize from the original, clean oversized attempts and reject the exact limit', async () => {
   for (const size of [2_000_000, 5_000_000, 9_000_000]) {

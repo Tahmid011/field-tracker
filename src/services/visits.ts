@@ -88,7 +88,9 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
     if (await AsyncStorage.getItem(draftKey(profile))) throw new Error('An unfinished visit exists. Reopen Visits to resume it.');
     const copies: string[] = [];
     try {
-      draft.photos.forEach((uri, i) => copies.push(persistPhoto(uri, photoName(draft, i))));
+      for (const [i, uri] of draft.photos.entries()) {
+        copies.push(await persistPhoto(uri, photoName(draft, i)));
+      }
       await persist({ ...draft, photos: copies }, 'Preparing visit...');
     } catch (error) {
       copies.forEach(removePhoto);
@@ -110,7 +112,7 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
       if (!persisted(draft, index)) {
         const preview = await optimizePhoto(photos[index]);
         const next = [...photos];
-        try { next[index] = persistPhoto(preview, photoName(draft, index)); }
+        try { next[index] = await persistPhoto(preview, photoName(draft, index)); }
         finally { removePhoto(preview); }
         try { await persist({ ...draft, photos: next }, 'Review optimized photo'); }
         catch (error) { removePhoto(next[index]); throw error; }

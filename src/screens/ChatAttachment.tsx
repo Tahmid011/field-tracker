@@ -50,9 +50,10 @@ export default function ChatAttachment({ profile, room, message }: {
     let file = '';
     setError(false);
     setUri('');
-    fetchChatAttachment(profile, room, id).then(result => {
+    fetchChatAttachment(profile, room, id).then(async result => {
       if (!active) return;
-      file = cacheChatMedia(id, result.data, result.contentType);
+      file = await cacheChatMedia(id, result.data, result.contentType);
+      if (!active) return removeLocalChatFile(file);
       setUri(file);
     }).catch(() => { if (active) setError(true); });
     return () => {
