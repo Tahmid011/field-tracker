@@ -7,6 +7,9 @@ import { connectAuthEmulator, getAuth, inMemoryPersistence, initializeAuth, sign
 import { collection, doc, getDoc, getDocs, orderBy, query, setDoc, Timestamp, where } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import { getBytes, ref, uploadBytes } from 'firebase/storage';
+import { unzipSync } from 'fflate';
+import { createRequire } from 'node:module';
+import { cleanup, runQueue } from '../functions/photoExports.js';
 
 const projectId = 'demo-fieldtrack-visits';
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -39,7 +42,8 @@ async function session(name, role, companyId, active = true) {
   await signInWithEmailAndPassword(auth, email, password);
   const functions = getFunctions(app);
   connectFunctionsEmulator(functions, '127.0.0.1', port);
-  return { uid, call: httpsCallable(functions, 'storeVisit'), db: env.authenticatedContext(uid).firestore() };
+  return { uid, auth, call: httpsCallable(functions, 'storeVisit'), exportJob: httpsCallable(functions, 'storePhotoExport'),
+    db: env.authenticatedContext(uid).firestore() };
 }
 
 before(async () => {
@@ -143,5 +147,94 @@ test('visit records and photos are visible only to their owner and active compan
     const file = ref(context.storage(`gs://${bucket}`), `visitPhotos/alpha/${users.worker.uid}/${visitId}/0-${pngKey}`);
     await assertFails(getBytes(file));
     await assertFails(uploadBytes(file, Buffer.from(png, 'base64'), { contentType: 'image/png' }));
+  }
+});
+
+test('private photo exports paginate tied timestamps, enforce ownership and clean only expired archives', async () => {
+  const require = createRequire(new URL('../functions/index.js', import.meta.url));
+  const { initializeApp, deleteApp } = require('firebase-admin/app');
+  const server = initializeApp({ projectId, storageBucket: bucket });
+  const services = { auth: require('firebase-admin/auth').getAuth(server),
+    db: require('firebase-admin/firestore').getFirestore(server), bucket: require('firebase-admin/storage').getStorage(server).bucket() };
+  const { admin, worker, other, inactive, coworker } = users;
+  const peer = await session('Peer', 'admin', 'alpha');
+  const date = n => new Date(Date.now() + 21600000 - n * 86400000).toISOString().slice(0, 10);
+  const start = { action: 'start', start: date(0), end: date(0), employeeUid: worker.uid };
+  const call = async data => (await admin.exportJob(data)).data;
+  const download = async (user, id, part = 1) => fetch('http://127.0.0.1:' + port + '/' + projectId +
+    '/us-central1/downloadPhotoExport?id=' + id + '&part=' + part, {
+    headers: user ? { Authorization: 'Bearer ' + await user.auth.currentUser.getIdToken() } : {},
+  });
+  try {
+    for (const user of [worker, other, inactive]) await rejected(user.exportJob, start, 'permission-denied');
+    await rejected(admin.exportJob, { ...start, start: date(90) }, 'invalid-argument');
+    const job = await call(start);
+    await assertFails(getDoc(doc(admin.db, 'storePhotoExports', job.id)));
+    await rejected(peer.exportJob, { action: 'cancel', id: job.id }, 'permission-denied');
+    assert.equal((await download(admin, job.id)).status, 403);
+    const ready = await call({ action: 'advance', id: job.id });
+    assert.equal(ready.state, 'ready');
+    assert.equal(ready.photos, 2);
+    assert.equal(ready.parts, 1);
+    for (const user of [null, worker, other, peer, inactive]) assert.equal((await download(user, job.id)).status, 403);
+    assert.equal((await download(admin, job.id, 2)).status, 403);
+    const file = ref(env.authenticatedContext(admin.uid).storage('gs://' + bucket), 'privatePhotoExports/' + job.id + '/1.zip');
+    await assertFails(getBytes(file));
+    const response = await download(admin, job.id);
+    assert.equal(response.status, 200);
+    const zip = unzipSync(new Uint8Array(await response.arrayBuffer()));
+    const paths = Object.keys(zip).filter(path => path.endsWith('.png'));
+    assert.equal(paths.length, 2);
+    assert.ok(paths[0].startsWith('FieldTrack_StorePhotos/Worker_EMP-42/'));
+    assert.equal(Buffer.from(zip[paths[0]]).toString('base64'), png);
+    const profile = services.db.doc('users/' + admin.uid);
+    await profile.update({ active: false });
+    assert.equal((await download(admin, job.id)).status, 403);
+    await profile.update({ active: true });
+    await call({ action: 'cancel', id: job.id });
+    assert.equal((await download(admin, job.id)).status, 403);
+
+    const batch = services.db.batch();
+    for (let i = 0; i < 53; i++) {
+      batch.create(services.db.collection('visits').doc(), {
+        employeeUid: i === 0 ? worker.uid : coworker.uid, companyId: i === 52 ? 'beta' : 'alpha', storeName: 'Older Store',
+        employeeName: i === 0 ? 'Earlier Name' : 'Worker', employeeId: 'EMP-42',
+        createdAt: new Date(date(i === 51 ? 90 : 89) + 'T00:00:00+06:00'),
+        photoTypes: ['image/jpeg'], photoKeys: ['a'.repeat(64)],
+      });
+    }
+    await batch.commit();
+    const all = await call({ ...start, employeeUid: '', start: date(89) });
+    await rejected(admin.exportJob, start, 'already-exists');
+    const jobRef = services.db.doc('storePhotoExports/' + all.id);
+    await jobRef.update({ due: Date.now() + 600000 });
+    await runQueue(services);
+    assert.equal((await jobRef.get()).data().parts, 0);
+    await jobRef.update({ due: Date.now() - 1 });
+    await runQueue(services);
+    const result = await call({ action: 'status' });
+    assert.equal(result.state, 'ready');
+    assert.equal(result.visits, 52);
+    assert.equal(result.missing, 51);
+    assert.equal(result.parts, 2);
+    const folders = (await jobRef.collection('folders').get()).docs.map(s => s.data()).filter(f => f.uid);
+    assert.equal(folders.find(f => f.uid === worker.uid).name, 'Worker_EMP-42');
+    assert.match(folders.find(f => f.uid === coworker.uid).name, /^Worker_EMP-42~[a-f0-9]{16}$/);
+    const second = await download(admin, all.id, 2);
+    const manifest = unzipSync(new Uint8Array(await second.arrayBuffer()))['FieldTrack_StorePhotos/manifest.csv'];
+    assert.equal(Buffer.from(manifest).toString().match(/missing or expired/g).length, 2);
+    await cleanup(services, Date.now() + 660000);
+    assert.ok((await services.db.doc('storePhotoExports/' + job.id).collection('folders').get()).empty);
+    assert.equal((await services.bucket.file('privatePhotoExports/' + job.id + '/1.zip').exists())[0], false);
+    assert.equal((await download(admin, all.id)).status, 200);
+    await services.db.doc('storePhotoExports/' + all.id).update({ expires: Date.now() - 1 });
+    assert.equal((await download(admin, all.id)).status, 403);
+    const cancelled = await call(start);
+    await call({ action: 'cancel', id: cancelled.id });
+    await runQueue(services);
+    assert.equal((await services.db.doc('storePhotoExports/' + cancelled.id).get()).data().parts, 0);
+    assert.equal((await worker.call({ action: 'photo', visitId, index: 0 })).data.image, png);
+  } finally {
+    await deleteApp(server);
   }
 });

@@ -3,6 +3,7 @@ import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } fr
 import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Icon } from '../ui/controls';
 import { colors, radius, space, type } from '../ui/theme';
 import { pickPhoto, removePhoto } from '../services/photos';
+import PhotoExport from './PhotoExport';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { watchAttendanceEmployees } from '../services/attendance';
@@ -297,6 +298,8 @@ export default function StoreVisits({ profile, visible, confirmedShift }: VisitP
       {!!dateError && <Feedback tone="error">{dateError}</Feedback>}
       {!!day && <Action secondary label={`Clear date filter (${day})`} onPress={() => { setDay(''); setDateInput(''); setDateError(''); }} />}
     </Card>}
+    {profile.role === 'admin' && <PhotoExport key={profile.companyId + '/' + profile.uid} profile={profile}
+      employees={employees} employeeUid={employeeUid} visible={visible} />}
     <VisitHistory key={`${employeeUid}:${day}`} profile={profile} employeeUid={employeeUid} day={day} visible={visible} />
   </View>;
 }

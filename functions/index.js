@@ -1,10 +1,45 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { randomBytes } = require('node:crypto');
 const { activeSession, isAdmin, canManage } = require('./policy');
 initializeApp();
 const auth = getAuth();
+
+function exportServices() {
+  requireLocalServices();
+  if (process.env.FUNCTIONS_EMULATOR === 'true' && !process.env.FIREBASE_STORAGE_EMULATOR_HOST) {
+    throw new HttpsError('unavailable', 'Start the Storage emulator.');
+  }
+  const { getFirestore } = require('firebase-admin/firestore');
+  const { getStorage } = require('firebase-admin/storage');
+  return { auth, db: getFirestore(), bucket: getStorage().bucket() };
+}
+
+const exportOptions = { region: 'us-central1', memory: '1GiB', concurrency: 1, maxInstances: 4 };
+exports.storePhotoExport = onCall({ ...exportOptions, timeoutSeconds: 300 }, request =>
+  require('./photoExports').control(exportServices(), request));
+
+exports.processPhotoExports = onSchedule({
+  ...exportOptions, schedule: '* * * * *', timeoutSeconds: 540,
+}, () => require('./photoExports').runQueue(exportServices()));
+
+exports.cleanPhotoExports = onSchedule({
+  ...exportOptions, schedule: 'every 5 minutes', timeoutSeconds: 240, maxInstances: 1,
+}, () => require('./photoExports').cleanup(exportServices()));
+
+exports.downloadPhotoExport = onRequest(exportOptions, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (req.method !== 'GET') return res.sendStatus(405);
+  try {
+    const bytes = await require('./photoExports').download(exportServices(), req.headers.authorization,
+      req.query.id, Number(req.query.part));
+    res.type('application/zip').send(bytes);
+  } catch (error) {
+    res.sendStatus(error.code === 'permission-denied' || String(error.code).startsWith('auth/') ? 403 : 503);
+  }
+});
 
 function requireLocalServices() {
   if (process.env.FUNCTIONS_EMULATOR === 'true' &&
