@@ -6,7 +6,7 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { backgroundIntervalMs, liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
+import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
@@ -194,7 +194,7 @@ export function useForegroundTracking(profile: Profile) {
           const sent = await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
           if (!cancelled && sent !== undefined && Date.now() - sent < liveStaleAfterMs) {
             confirmedAt = sent;
-            setStatus(`Sharing live location every ${liveUpdateIntervalMs / 60_000} minutes`);
+            setStatus('Live sharing on');
           }
         } catch {
           if (!cancelled) setStatus('Location update failed. Waiting for the next GPS reading.');
@@ -231,7 +231,7 @@ export function useForegroundTracking(profile: Profile) {
   const message = !enabled ? 'Live sharing off'
     : !shiftCurrent ? 'Waiting for shift confirmation'
     : !shiftId ? 'Live sharing will start after check-in'
-    : backgroundOn ? `Background sharing every ${backgroundIntervalMs / 60_000} minutes`
+    : backgroundOn ? 'Background sharing on'
     : !foreground ? 'Live sharing paused'
     : status;
   return {

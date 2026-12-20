@@ -34,7 +34,7 @@ function Sharing({ tracking, compact }: { tracking: ReturnType<typeof useForegro
       <Icon name="gps" />
       <Text style={type.heading}>Location sharing</Text>
     </View>
-    {!tracking.enabled && <Text style={type.body}>{tracking.message}</Text>}
+    {(!tracking.enabled || expanded) && <Text style={type.body}>{tracking.message}</Text>}
     <Text style={type.caption}>{tracking.backgroundOn
       ? 'Company admins can see your latest location during this shift while Android background sharing is enabled.'
       : 'Company admins can see your latest location while FieldTrack is open during your shift.'}</Text>
@@ -111,10 +111,6 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     {noticeFeed.cached && <View style={[styles.row, styles.status]}>
       <Icon name="clock" size={17} />
       <Text accessibilityLiveRegion="polite" style={styles.statusText}>Offline or reconnecting · Showing last synced data</Text>
-    </View>}
-    {!admin && tracking.enabled && <View style={[styles.row, styles.status]}>
-      <Icon name="gps" size={17} />
-      <Text accessibilityLiveRegion="polite" style={styles.statusText}>{tracking.message}</Text>
     </View>}
     {tab !== 'Notifications' && latest && <Pressable accessibilityRole="button"
       onPress={() => navigate('Notifications')} style={[styles.row, styles.banner]}>
