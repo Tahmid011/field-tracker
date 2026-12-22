@@ -36,7 +36,7 @@ export default function Notifications({ profile, feed, onOpen }: {
 
   return <>
     <View style={styles.row}>
-      <Text accessibilityRole="header" style={styles.heading}>In-app history</Text>
+      <Text accessibilityRole="header" style={styles.heading}>{profile.role === 'employee' ? 'Chats and company notices' : 'In-app history'}</Text>
       <Badge label={`${feed.unread} unread`} neutral={!feed.unread} />
     </View>
     {feed.loading && <Feedback tone="loading">{feed.items.length
@@ -48,7 +48,7 @@ export default function Notifications({ profile, feed, onOpen }: {
     {!!feedback && <Feedback tone="error">{feedback}</Feedback>}
     {!feed.loading && !feed.error && !feed.items.length && <Card style={styles.empty}>
       <Icon name="bell" size={32} />
-      <Text style={type.heading}>No notifications yet</Text>
+      <Text style={type.heading}>{profile.role === 'employee' ? 'No chats or company notices yet' : 'No notifications yet'}</Text>
       <Text style={styles.help}>Messages and company notices appear here while FieldTrack is open and sync when you return.</Text>
     </Card>}
     {feed.items.slice(0, count).map(item => <Card key={item.key} style={!item.read && styles.unread}>

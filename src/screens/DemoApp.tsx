@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { watchBanners, type Banner } from '../services/geofenceFeed';
 import type { Profile } from '../types/account';
 import type { FieldNotification } from '../types/notification';
 import { useNotices } from '../services/notices';
 import { useNotifications } from '../services/notifications';
+import { useEmployeeReturns } from '../services/employeeReturns';
+import type { Notice } from '../services/returnNotices';
+import EmployeeReturnNotices from './EmployeeReturnNotices';
 import { useForegroundTracking } from '../services/useForegroundTracking';
 import { Action, Card, Icon } from '../ui/controls';
 import { BottomTabs, Header, type Tab } from '../ui/Navigation';
@@ -57,15 +61,41 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
+  const [employee, setEmployee] = useState('');
+  const [alertTarget, setAlertTarget] = useState<Banner>();
+  const [banner, setBanner] = useState<Banner>();
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    if (!profile.active) return;
+    const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => listener.remove();
+  }, [admin, profile.active]);
+  useEffect(() => {
+    setBanner(undefined);
+    if (admin && foreground && profile.active) return watchBanners(profile, setBanner);
+  }, [admin, foreground, profile.uid, profile.companyId, profile.active]);
   const [target, setTarget] = useState<FieldNotification>();
   const noticeFeed = useNotices(profile);
   const notificationFeed = useNotifications(profile, noticeFeed);
+  const returns = useEmployeeReturns(profile, foreground);
+  const [selectedReturn, setSelectedReturn] = useState<Notice>();
+  const returnUnread = returns.unread.length;
+  const returnBanner = !admin && foreground && returns.banner;
 
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [tab]);
 
   function navigate(next: Tab) {
     setTarget(undefined);
+    setSelectedReturn(undefined);
+    setEmployee('');
+    setAlertTarget(undefined);
     setTab(next);
+  }
+
+  function selectReturn(item?: Notice) {
+    if (item?.id === returns.banner?.id) returns.dismiss();
+    setSelectedReturn(item);
+    scroll.current?.scrollTo({ y: 0, animated: false });
   }
 
   function openNotification(item: FieldNotification) {
@@ -79,22 +109,31 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   function renderTabContent() {
     switch (tab) {
       case 'Home':
-        return <Dashboard profile={profile} navigate={navigate} onCheckout={tracking.stop}>{sharing}</Dashboard>;
+        return <Dashboard profile={profile} navigate={navigate} returnUnread={returnUnread} onCheckout={tracking.stop}>{sharing}</Dashboard>;
+      case 'Return Notices':
+        return !admin && <EmployeeReturnNotices profile={profile} feed={returns} selected={selectedReturn} select={selectReturn} />;
       case 'Attendance':
         return admin ? <CompanyAttendance profile={profile} /> :
           <EmployeeAttendance profile={profile} onCheckout={tracking.stop}>{sharing}</EmployeeAttendance>;
       case 'Live Tracking':
-        return admin && <LiveTracking key={profile.companyId} companyId={profile.companyId} />;
+        return admin && <LiveTracking key={profile.companyId} companyId={profile.companyId} foreground={foreground}
+          target={alertTarget} onEmployee={uid => { navigate('Admin'); setEmployee(uid); }}
+          toTop={() => scroll.current?.scrollTo({ y: 0, animated: false })} />;
       case 'Expenses':
         return admin ? <CompanyExpenses profile={profile} /> : <EmployeeExpenses profile={profile}
           toTop={() => scroll.current?.scrollTo({ y: 0, animated: false })} />;
       case 'Notices':
         return <Notices profile={profile} feed={noticeFeed} initialNotice={target?.kind === 'notice' ? target.id : undefined} />;
       case 'Notifications':
-        return <Notifications profile={profile} feed={notificationFeed} onOpen={openNotification} />;
+        return <>
+          {!admin && <Action icon="bell" secondary={!returnUnread}
+            label={returnUnread ? 'Return Notices · ' + returnUnread + ' unread' : 'Return Notices'}
+            onPress={() => navigate('Return Notices')} />}
+          <Notifications profile={profile} feed={notificationFeed} onOpen={openNotification} />
+        </>;
       case 'Admin':
         return admin && <>
-          <EmployeeManagement profile={profile} />
+          <EmployeeManagement profile={profile} initialUid={employee} />
           <Action label="View company attendance" onPress={() => navigate('Attendance')} />
           <Action secondary label="Live tracking" onPress={() => navigate('Live Tracking')} />
         </>;
@@ -105,19 +144,36 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   }
 
   return <View style={styles.screen}>
-    <Header profile={profile} unread={notificationFeed.unread} navigate={navigate}
+    <Header profile={profile} unread={notificationFeed.unread + returnUnread} navigate={navigate}
       settings={!admin && <Sharing tracking={tracking} compact />}
       signOut={() => { tracking.stop(); logout(); }} />
     {noticeFeed.cached && <View style={[styles.row, styles.status]}>
       <Icon name="clock" size={17} />
       <Text accessibilityLiveRegion="polite" style={styles.statusText}>Offline or reconnecting · Showing last synced data</Text>
     </View>}
-    {tab !== 'Notifications' && latest && <Pressable accessibilityRole="button"
-      onPress={() => navigate('Notifications')} style={[styles.row, styles.banner]}>
+    {admin && foreground && banner && <Pressable accessibilityRole="button" style={[styles.row, styles.banner,
+      { backgroundColor: colors.redTint }]} onPress={() => {
+        navigate('Live Tracking');
+        setAlertTarget(banner);
+        setBanner(undefined);
+        scroll.current?.scrollTo({ y: 0, animated: false });
+      }}>
+      <Icon name="bell" color={colors.red} />
+      <Text style={[type.label, { flex: 1 }]} accessibilityLiveRegion="polite">{banner.name} is outside the assigned work zone.</Text>
+      <Text style={type.link}>View</Text>
+    </Pressable>}
+    {!banner && (returnBanner || (tab !== 'Notifications' && latest)) && <Pressable accessibilityRole="button"
+      onPress={() => {
+        if (!returnBanner) return navigate('Notifications');
+        navigate('Return Notices');
+        selectReturn(returnBanner);
+      }} style={[styles.row, styles.banner]}>
       <Icon name="bell" size={19} />
       <View style={{ flex: 1 }}>
-        <Text numberOfLines={1} style={type.link} accessibilityLiveRegion="polite">{latest.title}</Text>
-        <Text numberOfLines={1} style={type.caption}>{latest.detail} · View notifications</Text>
+        <Text numberOfLines={1} style={type.link} accessibilityLiveRegion="polite">
+          {returnBanner ? returnBanner.kind === 'REMINDER' ? 'Return reminder' : 'New return notice' : latest?.title}</Text>
+        <Text numberOfLines={1} style={type.caption}>
+          {returnBanner ? (returnBanner.senderName || 'Company admin') + ' · View notice' : latest?.detail + ' · View notifications'}</Text>
       </View>
       <Icon name="arrow" size={18} />
     </Pressable>}

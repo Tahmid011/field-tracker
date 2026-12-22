@@ -6,7 +6,7 @@ import { colors, radius, space, type } from './theme';
 
 export const routeIcons = {
   Home: 'home', Attendance: 'clock', Visits: 'store', Notices: 'notice', Chat: 'chat',
-  'Live Tracking': 'gps', Admin: 'team', Notifications: 'bell', Expenses: 'calendar',
+  'Live Tracking': 'gps', Admin: 'team', Notifications: 'bell', Expenses: 'calendar', 'Return Notices': 'bell',
 } as const satisfies Record<string, IconName>;
 export type Tab = keyof typeof routeIcons;
 export type Navigate = (tab: Tab) => void;

@@ -7,6 +7,7 @@ import { Action, Badge, Card, Icon, type IconName } from '../ui/controls';
 import { routeIcons, type Navigate, type Tab } from '../ui/Navigation';
 import { colors, radius, space, type } from '../ui/theme';
 import { EmployeeAttendance } from './Attendance';
+import { MyWorkZones } from './WorkZonePreview';
 
 const date = new Intl.DateTimeFormat('en-GB', {
   timeZone: attendanceTimeZone, weekday: 'long', month: 'short', day: 'numeric', year: 'numeric',
@@ -109,8 +110,8 @@ function AdminSummary({ profile, day, now, navigate }: { profile: Profile; day: 
   </>;
 }
 
-export default function Dashboard({ profile, navigate, onCheckout, children }: {
-  profile: Profile; navigate: Navigate; onCheckout: () => void; children?: React.ReactNode;
+export default function Dashboard({ profile, navigate, onCheckout, children, returnUnread }: {
+  profile: Profile; navigate: Navigate; onCheckout: () => void; children?: React.ReactNode; returnUnread?: number;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -134,7 +135,14 @@ export default function Dashboard({ profile, navigate, onCheckout, children }: {
     </View>
     {admin ? <AdminSummary key={day} profile={profile} day={day} now={now} navigate={navigate} /> : <>
       <EmployeeAttendance profile={profile} onCheckout={onCheckout} dashboard />
+      <Pressable accessibilityRole="button" onPress={() => navigate('Return Notices')} style={styles.inbox}>
+        <View style={styles.tile}><Icon name="bell" /></View>
+        <Text style={[type.heading, styles.flex]}>Return Notices</Text>
+        {!!returnUnread && <Badge label={returnUnread + ' unread'} danger />}
+        <Icon name="chevron" size={18} />
+      </Pressable>
       <Shortcuts admin={false} navigate={navigate} />
+      <MyWorkZones key={profile.companyId + '/' + profile.uid} profile={profile} />
       {children}
     </>}
   </View>;
@@ -142,6 +150,8 @@ export default function Dashboard({ profile, navigate, onCheckout, children }: {
 
 const styles = StyleSheet.create({
   dashboard: { gap: space.xl },
+  inbox: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md,
+    backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   flex: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   metric: { gap: space.sm, borderRadius: radius.md },
