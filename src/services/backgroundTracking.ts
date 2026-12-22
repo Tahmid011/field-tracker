@@ -4,7 +4,8 @@ import * as Location from 'expo-location';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { emulatorHost, firebase, firebaseMode, firebaseProjectId } from '../config/firebase';
-import { backgroundIntervalMs, clearLivePoint, publishLiveLocation, usableFix, type LiveShift } from './liveTracking';
+import { backgroundIntervalMs, clearLivePoint, publishLiveLocation, sharingSession, signalStop,
+  usableFix, type LiveShift } from './liveTracking';
 
 // Load and define the native task synchronously at app startup, including
 // headless launches. The foreground-only Expo Go and web paths skip it.
@@ -102,7 +103,8 @@ export function restoreBackgroundTracking(uid: string, companyId: string) {
     const session = await readConsent();
     if (!revoked && session?.uid === uid && session.companyId === companyId &&
         await permissionsStillGranted() && await Location.hasServicesEnabledAsync() &&
-        await Location.hasStartedLocationUpdatesAsync(taskName)) return session;
+        await Location.hasStartedLocationUpdatesAsync(taskName)) return sharingSession(session);
+    if (session) signalStop(session);
     revision++;
     revoked = true;
     await clearRegistration();
@@ -127,7 +129,7 @@ export function startBackgroundTracking(session: LiveShift, stillConsenting: () 
       return canStart();
     }
     if (!canStart()) return false;
-    await AsyncStorage.setItem(sessionKey, JSON.stringify({ ...session, environment, interval: backgroundIntervalMs }));
+    await AsyncStorage.setItem(sessionKey, JSON.stringify({ ...sharingSession(session), environment, interval: backgroundIntervalMs }));
     try {
       if (!canStart()) {
         await clearRegistration();
@@ -165,6 +167,7 @@ TaskManager?.defineTask<{ locations: Location.LocationObject[] }>(taskName, asyn
   try {
     const session = await readConsent();
     if (!stillSharing()) return;
+    if (session) sharingSession(session);
     if (!session || error || !firebase || !await permissionsStillGranted() || !await Location.hasServicesEnabledAsync()) {
       if (stillSharing()) await stopBackgroundTracking();
       return;

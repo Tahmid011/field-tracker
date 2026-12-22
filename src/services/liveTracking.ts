@@ -1,5 +1,5 @@
 import {
-  collection, doc, onSnapshot, query, runTransaction, serverTimestamp, Timestamp, where,
+  collection, doc, onSnapshot, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 import { firebase } from '../config/firebase';
 import type { LocationObject } from 'expo-location';
@@ -10,9 +10,12 @@ export const backgroundIntervalMs = 300_000;
 export const liveStaleAfterMs = 480_000;
 const maxFixAgeMs = 40_000;
 const liveRetentionMs = 24 * 60 * 60 * 1000;
-export type LiveShift = { uid: string; companyId: string; shiftId: string };
+export type LiveShift = { uid: string; companyId: string; shiftId: string; sharingId?: string };
 
 export type LiveLocation = {
+  sharingStoppedAt?: Timestamp;
+  sharingId?: string;
+  shiftId?: string;
   employeeUid: string;
   companyId: string;
   latitude: number;
@@ -30,9 +33,33 @@ export function isLivePoint(point: LiveLocation, now: number) {
 // Keep timing only, never a route. Failed fixes cannot be resubmitted on reconnect.
 type Attempt = LiveShift & { fixTime: number; sentAt?: number };
 let lastAttempt: Attempt | undefined;
+let current: LiveShift | undefined;
+
+// An opaque correlation label, never an authorization credential. Keep it across
+// the foreground-to-background handoff, including a headless Android restart.
+export function sharingSession(session: LiveShift) {
+  const same = current?.uid === session.uid && current.companyId === session.companyId &&
+    current.shiftId === session.shiftId;
+  const sharingId = session.sharingId ?? (same ? current?.sharingId : undefined) ??
+    (Date.now().toString(36) + '_' + Math.random().toString(36).slice(2));
+  current = { ...session, sharingId };
+  return current;
+}
+
+export function signalStop(session = current) {
+  if (!session?.sharingId) return;
+  if (current?.sharingId === session.sharingId) current = undefined;
+  if (!firebase || firebase.auth.currentUser?.uid !== session.uid) return;
+  // A delayed stop cannot change a different session's ID under Firestore rules.
+  // Checkout may already have deleted the document. Never delay local revocation.
+  void updateDoc(doc(firebase.db, 'liveLocations', session.uid), {
+    sharingId: session.sharingId, sharingStoppedAt: serverTimestamp(),
+  }).catch(() => {});
+}
 
 export function clearLivePoint() {
   lastAttempt = undefined;
+  signalStop();
 }
 
 export function usableFix(fix: LocationObject, interval: number) {
@@ -63,16 +90,19 @@ export async function publishLiveLocation(
   lastAttempt = attempt;
   const db = firebase.db;
   const point = doc(db, 'liveLocations', uid);
+  const { sharingId } = sharingSession(session);
   // A transaction fails offline instead of queuing an old GPS fix.
   const saved = await runTransaction(db, async transaction => {
     if (!allowed()) return false;
     transaction.set(point, {
       companyId, shiftId, latitude, longitude, accuracy,
+      sharingId, fixAt: Timestamp.fromMillis(Math.floor(fix.timestamp)),
       updatedAt: serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + liveRetentionMs),
     });
     return true;
   }, { maxAttempts: 1 });
+  if (saved && current?.sharingId !== sharingId) signalStop({ ...session, sharingId });
   if (saved && stillSharing()) attempt.sentAt = time;
   return saved && stillSharing() ? time : undefined;
 }

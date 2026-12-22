@@ -85,6 +85,82 @@ exports.chat = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
   return chat({ auth, db: getFirestore(), storage: getStorage(), request });
 });
 
+function returnNoticeAction(action) {
+  return onCall({ region: 'us-central1', maxInstances: 10 }, request => {
+    requireLocalServices();
+    const { getFirestore } = require('firebase-admin/firestore');
+    return require('./returnNotices').handleReturnNotice({ auth, db: getFirestore(), request, action });
+  });
+}
+
+exports.sendReturnNotice = returnNoticeAction('send');
+exports.sendReturnReminder = returnNoticeAction('remind');
+exports.markReturnNoticeRead = returnNoticeAction('read');
+exports.acknowledgeReturnNotice = returnNoticeAction('acknowledge');
+
+exports.manageZoneAssignments = onCall({ region: 'us-central1', maxInstances: 10 }, request => {
+  requireLocalServices();
+  const { getFirestore } = require('firebase-admin/firestore');
+  return require('./zoneAssignments').manageAssignments({ auth, db: getFirestore(), request });
+});
+
+const { onDocumentWritten, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+exports.refreshAssignedZone = onDocumentUpdated({
+  document: 'companies/{companyId}/zones/{zoneId}', region: 'us-central1', retry: true, timeoutSeconds: 300,
+}, event => {
+  if (!event.data) return;
+  requireLocalServices();
+  const db = event.data.after.ref.firestore;
+  const { companyId, zoneId } = event.params;
+  return Promise.all([
+    require('./zoneAssignments').publishZoneChange(db, companyId, zoneId),
+    require('./geofenceStore').zoneChanged(db, companyId, zoneId),
+  ]);
+});
+
+exports.cleanupZoneAssignments = onDocumentWritten({
+  document: 'users/{uid}', region: 'us-central1', retry: true,
+}, event => {
+  if (!event.data) return;
+  requireLocalServices();
+  const { before, after } = event.data;
+  const db = before.ref.firestore;
+  const { uid } = event.params;
+  const was = before.data(), member = after.data();
+  const cleanup = require('./zoneAssignments').cleanupMembership(db, uid, was, member);
+  if (was?.role !== 'employee' || (member?.role === 'employee' && member.active === true &&
+      was.active === true && was.companyId === member.companyId &&
+      was.sessionsRevokedAt?.toMillis() === member.sessionsRevokedAt?.toMillis())) return cleanup;
+  return Promise.all([cleanup, require('./geofenceStore').reconcile(db, was.companyId, uid)]);
+});
+
+function geofenceTrigger(document, handle) {
+  return onDocumentWritten({ document, region: 'us-central1', retry: true, maxInstances: 10 }, event => {
+    if (!event.data) return;
+    requireLocalServices();
+    const { before, after } = event.data;
+    const db = after.ref.firestore;
+    return handle(event.params, before.data(), after.data(), (companyId, uid, sample = false) =>
+      require('./geofenceStore').reconcile(db, companyId, uid, sample ? after.updateTime : undefined,
+        sample ? before.updateTime ?? null : undefined));
+  });
+}
+
+exports.evaluateLiveFix = geofenceTrigger('liveLocations/{uid}', ({ uid }, before, after, sync) =>
+  Promise.all([
+    before && before.companyId !== after?.companyId && sync(before.companyId, uid),
+    after && sync(after.companyId, uid, true),
+  ]));
+
+exports.endGeofenceShift = geofenceTrigger('attendanceState/{uid}', ({ uid }, before, after, sync) => {
+  if (before && (before.shiftId !== after?.shiftId || before.companyId !== after?.companyId)) {
+    return sync(before.companyId, uid);
+  }
+});
+
+exports.refreshGeofenceAssignment = geofenceTrigger('companies/{companyId}/zoneAssignments/{id}',
+  ({ companyId }, before, after, sync) => sync(companyId, (after || before).employeeUid));
+
 exports.manageEmployee = onCall({ region: 'us-central1', maxInstances: 10 }, async request => {
   requireLocalServices();
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');

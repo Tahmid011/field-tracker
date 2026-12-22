@@ -45,11 +45,13 @@ function fixture(expoGo = false) {
     'firebase/firestore': {
       doc: (_, collection, uid) => ({ collection, uid }),
       serverTimestamp: () => state.now,
+      updateDoc: async (_, patch) => { state.stopSignal = patch; },
       Timestamp: { fromMillis: n => n },
       async runTransaction(_, callback) {
         if (state.throttled) throw { code: 'permission-denied' };
         return callback({ set: (ref, point) => {
           assert.equal(ref.collection, 'liveLocations');
+          state.point = point;
           writes.push([ref.uid, point.companyId, point.shiftId, point.latitude, point.longitude, point.accuracy]);
         } });
       },
@@ -83,6 +85,20 @@ function fixture(expoGo = false) {
     deliver: (locations = [fix(state.now, 23), fix(state.now - 500, 24)]) => task({ data: { locations } }),
   };
 }
+
+test('background handoff preserves the sharing session and explicit stop sends no coordinates', async () => {
+  const { api, live, state, deliver, fix } = fixture();
+  await live.publishLiveLocation(shift, fix(state.now, 23), live.liveUpdateIntervalMs, () => true);
+  const id = state.point.sharingId;
+  assert.ok(id);
+  await api.startBackgroundTracking(shift, () => true);
+  state.now += 300000;
+  await deliver();
+  assert.equal(state.point.sharingId, id);
+  assert.equal(state.point.fixAt, state.now);
+  await api.stopBackgroundTracking();
+  assert.deepEqual(state.stopSignal, { sharingId: id, sharingStoppedAt: state.now });
+});
 
 test('Expo Go skips the native task and leaves foreground sharing available', async () => {
   const { api } = fixture(true);

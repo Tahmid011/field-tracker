@@ -45,6 +45,7 @@ function fixture() {
     '../config/firebase': { firebase: { db: {}, auth: { currentUser: { uid: 'worker' } } } },
     'firebase/firestore': {
       doc: () => ({}), serverTimestamp: () => state.now, Timestamp: { fromMillis: n => n },
+      updateDoc: async (_, patch) => { state.stopSignal = patch; },
       async runTransaction(_, callback) {
         if (state.offline) throw new Error('offline');
         return callback({ set: (_, point) => state.writes.push(point) });
@@ -73,6 +74,21 @@ function fixture() {
     unmount: () => effects.forEach(effect => effect.stop?.()),
   };
 }
+
+test('pause signals only the old sharing session and preserves sensor identity across writes', async () => {
+  const f = fixture();
+  await f.start();
+  await f.deliver(23, 80, f.state.now - 1200);
+  const first = f.state.writes[0];
+  assert.equal(first.fixAt, f.state.now - 1200);
+  assert.ok(first.sharingId);
+  await f.app('background');
+  assert.deepEqual(f.state.stopSignal, { sharingId: first.sharingId, sharingStoppedAt: f.state.now });
+  f.state.now += 300000;
+  await f.app('active');
+  await f.deliver();
+  assert.notEqual(f.state.writes[1].sharingId, first.sharingId);
+});
 
 test('one hour of foreground callbacks reports every five minutes whether stationary or moving', async () => {
   for (const moving of [false, true]) {

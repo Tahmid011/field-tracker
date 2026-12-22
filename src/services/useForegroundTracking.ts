@@ -6,7 +6,7 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, usableFix } from './liveTracking';
+import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, signalStop, usableFix } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
@@ -116,6 +116,7 @@ export function useForegroundTracking(profile: Profile) {
     });
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') stopWatch.current();
+      if (state !== 'active' && sharingEnabled.current && !wasBackground.current && !enablingBackground.current) signalStop();
       setForeground(state === 'active');
       if (state === 'active') restoreOnOpen();
     });
@@ -166,6 +167,7 @@ export function useForegroundTracking(profile: Profile) {
     const pause = (reason: string) => {
       if (cancelled) return;
       cancel();
+      signalStop();
       setStatus(reason);
     };
 
