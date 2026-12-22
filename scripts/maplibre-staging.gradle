@@ -1,0 +1,12 @@
+// Apply after .tmp/arm8f/short-path.gradle on Windows. MapLibre's generated
+// object names need a shorter prefix than the app's project-local .tmp/a8f.
+gradle.beforeProject { p ->
+    if (p.path == ':app' && p.rootProject.name == 'FieldTrack') {
+        p.pluginManager.withPlugin('com.android.application') {
+            def projectId = Integer.toHexString(p.rootDir.absolutePath.hashCode())
+            def staging = new File(System.getenv('TEMP'), "ft${projectId}")
+            p.android.externalNativeBuild.cmake.buildStagingDirectory = staging
+            p.logger.lifecycle("FieldTrack app CMake staging: ${staging}")
+        }
+    }
+}

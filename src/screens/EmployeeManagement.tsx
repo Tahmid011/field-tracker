@@ -7,11 +7,13 @@ import { firebase } from '../config/firebase';
 import { employeeErrorMessage, manageEmployee } from '../services/accounts';
 import { EmployeeAction, Profile } from '../types/account';
 import AddEmployeeForm from './AddEmployeeForm';
+import AssignmentManager from './AssignmentManager';
+import { watchZones, type ZoneFeed } from '../services/zones';
 
-function EmployeeRow({ employee, busy, save, children }: {
+function EmployeeRow({ employee, busy, save, children, expanded, toggle, catalog, browse }: {
   employee: Profile; busy: boolean; save: (name: string, active: boolean) => Promise<boolean>; children: React.ReactNode;
+  expanded: boolean; toggle: () => void; catalog: ZoneFeed | undefined; browse: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(employee.displayName);
   async function update(active: boolean) {
@@ -23,7 +25,7 @@ function EmployeeRow({ employee, busy, save, children }: {
     </Person>
     <Text style={type.body} selectable>{employee.email}</Text>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.details}
-      onPress={() => setExpanded(value => !value)}>
+      onPress={toggle}>
       <Text style={type.link}>{expanded ? 'Hide details' : 'Employee details'}</Text>
       <View style={expanded && styles.up}><Icon name="chevron" size={18} /></View>
     </Pressable>
@@ -31,6 +33,7 @@ function EmployeeRow({ employee, busy, save, children }: {
       <Detail label="Phone" value={employee.phoneNumber || 'Not recorded'} />
       <Detail label="Department" value={employee.department || 'Not recorded'} />
       <Detail label="Designation" value={employee.designation || 'Not recorded'} />
+      <AssignmentManager employee={employee} catalog={catalog} browse={browse} />
       {editing ? <>
         <Field label="Full name" accessibilityLabel={`Name for ${employee.email}`} value={name}
           onChangeText={setName} autoCapitalize="words" editable={!busy} maxLength={100} />
@@ -47,8 +50,12 @@ function EmployeeRow({ employee, busy, save, children }: {
   </Card>;
 }
 
-export default function EmployeeManagement({ profile }: { profile: Profile }) {
+export default function EmployeeManagement({ profile, initialUid = '' }: { profile: Profile; initialUid?: string }) {
   const [employees, setEmployees] = useState<Profile[]>([]);
+  const [expandedUid, expand] = useState(initialUid);
+  useEffect(() => { expand(initialUid); }, [initialUid]);
+  const [catalog, setCatalog] = useState<ZoneFeed>();
+  const [catalogRequest, requestCatalog] = useState(0);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
@@ -96,7 +103,19 @@ export default function EmployeeManagement({ profile }: { profile: Profile }) {
     return [employee.displayName, employee.email, employee.employeeId, employee.department, employee.designation, employee.phoneNumber]
       .some(value => value?.toLowerCase().includes(term));
   });
+  const requested = matches.findIndex(employee => employee.uid === initialUid);
+  if (requested > 0) matches.unshift(...matches.splice(requested, 1));
   const feedback = !!message && <Feedback tone={failed ? 'error' : 'success'}>{message}</Feedback>;
+  const showingDetails = matches.some(employee => employee.uid === expandedUid);
+  useEffect(() => {
+    if (!showingDetails) {
+      setCatalog(undefined);
+      requestCatalog(0);
+    } else if (catalogRequest) {
+      setCatalog({ state: 'loading', records: [] });
+      return watchZones(profile.companyId, setCatalog);
+    }
+  }, [profile.companyId, showingDetails, catalogRequest]);
   return <>
     {showForm ? <AddEmployeeForm busy={busy} submit={employee => run({ action: 'create', ...employee })}
       submitError={createError} cancel={() => { setShowForm(false); setCreateError(''); }} /> :
@@ -112,6 +131,8 @@ export default function EmployeeManagement({ profile }: { profile: Profile }) {
     </Feedback> : <Text style={type.label}>{matches.length} of {employees.length} employees</Text>}
     {!listMessage && !matches.length && <Feedback>No employees match these filters.</Feedback>}
     {matches.map(employee => <EmployeeRow key={employee.uid} employee={employee} busy={busy}
+      expanded={employee.uid === expandedUid} toggle={() => expand(employee.uid === expandedUid ? '' : employee.uid)}
+      catalog={catalog} browse={() => { if (!catalog || catalog.state === 'error') requestCatalog(n => n + 1); }}
       save={(displayName, active) => run({ action: 'update', uid: employee.uid, displayName, active })}>
       {employee.uid === updatedUid && (busy ? <Feedback tone="loading">Updating employee…</Feedback> : feedback)}
     </EmployeeRow>)}
