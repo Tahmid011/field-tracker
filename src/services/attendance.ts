@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { AppState } from 'react-native';
-import { firebase } from '../config/firebase';
+import { firebase, isEmulator } from '../config/firebase';
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
 import { confirmAttendance } from './transfers';
@@ -42,28 +42,81 @@ export async function attendanceLocation(): Promise<AttendanceLocation> {
     : 'Enable location permission for FieldTrack or Expo Go in Android Settings, then try again.');
   if (!await Location.hasServicesEnabledAsync()) throw new Error('Turn on Android location services, then try again.');
   if (AppState.currentState !== 'active') throw new Error('Return to FieldTrack and try again.');
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const { coords } = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('GPS timed out')), 20000);
-      }),
-    ]);
-    const { latitude, longitude, accuracy } = coords;
-    if (accuracy === null || ![latitude, longitude, accuracy].every(Number.isFinite)) throw new Error('Missing accuracy');
+  const maxAge = 15_000;
+  const requiredAccuracy = 100;
+
+  function validate(position: Location.LocationObject | null): AttendanceLocation {
+    if (!position?.coords) throw new Error('No GPS position was returned.');
+    const { latitude, longitude, accuracy } = position.coords;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      throw new Error('GPS returned invalid coordinates.');
+    }
+    const age = Date.now() - position.timestamp;
+    if (!Number.isFinite(age) || age < 0) throw new Error('GPS returned an invalid timestamp.');
+    if (age > maxAge) throw new Error('The GPS reading is stale. Try again for a fresh fix.');
+    if (accuracy === null || !Number.isFinite(accuracy) || accuracy < 0) throw new Error('GPS accuracy is missing or invalid.');
+    if (accuracy > requiredAccuracy) throw new Error('GPS accuracy is worse than 100 m. Try again with precise location enabled.');
+    if (position.mocked && !__DEV__) throw new Error('GPS reported a simulated location.');
     return { latitude, longitude, accuracy };
-  } catch {
-    throw new Error('No usable GPS reading. Try in an open area or set a location in Android Emulator extended controls.');
-  } finally {
-    clearTimeout(timeout);
   }
+
+  async function requestPosition(request: Promise<Location.LocationObject | null>, waitMs: number, label: string) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        request.catch(error => {
+          const detail = __DEV__ ? ` ${error?.code ?? ''} ${error?.message ?? String(error)}`.trimEnd() : '';
+          if (error?.code === 'ERR_CURRENT_LOCATION_IS_UNAVAILABLE') {
+            throw new Error(`No current GPS position was returned.${detail}`);
+          }
+          throw new Error(`${label} provider error.${detail}`);
+        }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error(`${label} timed out after ${waitMs / 1000} seconds.`)), waitMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  let location: AttendanceLocation;
+  try {
+    // Request GNSS-capable accuracy even when Android has no network location fix.
+    location = validate(await requestPosition(Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High,
+      mayShowUserSettingsDialog: false,
+    }), 20_000, 'Current GPS request'));
+  } catch (currentError) {
+    if (AppState.currentState !== 'active') throw new Error('Return to FieldTrack and try again.');
+    try {
+      const cached = await requestPosition(Location.getLastKnownPositionAsync({
+        maxAge,
+        requiredAccuracy,
+      }), 3_000, 'Recent GPS lookup');
+      if (!cached) throw new Error('No recent GPS fix within 100 m accuracy was available.');
+      location = validate(cached);
+    } catch (cacheError) {
+      if (!__DEV__) throw currentError;
+      const currentReason = currentError instanceof Error ? currentError.message : String(currentError);
+      const cacheReason = cacheError instanceof Error ? cacheError.message : String(cacheError);
+      throw new Error(`${currentReason} Recent GPS fallback failed. ${cacheReason}`);
+    }
+  }
+  if (AppState.currentState !== 'active') throw new Error('Return to FieldTrack and try again.');
+  return location;
 }
 
 export async function submitAttendance(action: AttendanceAction, location: AttendanceLocation, shiftId: string | null) {
-  const callable = httpsCallable(firebase!.functions, 'recordAttendance', { timeout: 60000 });
+  // Give the local Functions worker time to start before the callable runs.
+  const callable = httpsCallable(firebase!.functions, 'recordAttendance', { timeout: isEmulator ? 120_000 : 60_000 });
   await confirmAttendance(action === 'check-out' ? shiftId : null,
     () => callable(action === 'check-out' ? { action, location, shiftId } : { action, location }));
+}
+
+export function isUnconfirmedAttendanceError(error: unknown): boolean {
+  const { code } = (error ?? {}) as { code?: string };
+  return code === undefined || ['functions/deadline-exceeded', 'functions/unavailable', 'functions/internal', 'functions/unknown'].includes(code);
 }
 
 export function attendanceError(error: unknown): string {
@@ -73,6 +126,8 @@ export function attendanceError(error: unknown): string {
     case 'functions/failed-precondition': return message ?? 'Refresh attendance and try again.';
     case 'functions/unauthenticated': return 'Sign in again to record attendance.';
     case 'functions/permission-denied': return 'Your account cannot record employee attendance.';
+    case 'functions/deadline-exceeded': return 'The attendance server timed out. Refresh attendance before retrying.';
+    case 'functions/unavailable': return 'The attendance server is unavailable. Refresh attendance before retrying.';
     default: return 'The server did not confirm attendance. Check your connection and refresh attendance before retrying.';
   }
 }

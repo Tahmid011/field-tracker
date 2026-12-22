@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Text } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Field, Person } from '../ui/controls';
 import { type } from '../ui/theme';
-import { attendanceDay, attendanceError, attendanceLocation, attendanceTimeZone, submitAttendance, watchAttendanceEmployees, watchOpenShift, watchShifts } from '../services/attendance';
+import { attendanceDay, attendanceError, attendanceLocation, attendanceTimeZone, isUnconfirmedAttendanceError, submitAttendance, watchAttendanceEmployees, watchOpenShift, watchShifts } from '../services/attendance';
 import type { Profile } from '../types/account';
 import type { AttendanceAction, AttendanceLocation, AttendanceShift } from '../types/attendance';
 import ShiftCard from '../ui/ShiftCard';
@@ -25,17 +25,17 @@ function ShiftDetails({ shift }: { shift: AttendanceShift }) {
 
 function useShifts(profile: Profile, day: string, refresh: number) {
   const [shifts, setShifts] = useState<AttendanceShift[]>([]);
-  const [confirmedDay, setConfirmedDay] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ day: string; refresh: number } | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
-    setConfirmedDay(null);
+    setConfirmation(null);
     setError(false);
     return watchShifts(profile, day, (records, confirmed) => {
       setShifts(records);
-      setConfirmedDay(confirmed ? day : null);
-    }, () => { setConfirmedDay(null); setError(true); });
+      setConfirmation(confirmed ? { day, refresh } : null);
+    }, () => { setConfirmation(null); setError(true); });
   }, [profile, day, refresh]);
-  return { shifts, current: confirmedDay === day, error };
+  return { shifts, current: confirmation?.day === day && confirmation.refresh === refresh, error };
 }
 
 export function EmployeeAttendance({ profile, onCheckout, dashboard = false, children }: {
@@ -45,10 +45,11 @@ export function EmployeeAttendance({ profile, onCheckout, dashboard = false, chi
   const [refresh, setRefresh] = useState(0);
   const { shifts, current, error } = useShifts(profile, '', refresh);
   const [openShift, setOpenShift] = useState<string | null>(null);
-  const [stateCurrent, setStateCurrent] = useState(false);
+  const [stateConfirmation, setStateConfirmation] = useState<number | null>(null);
   const [stateError, setStateError] = useState(false);
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
+  const [unconfirmedCheckIn, setUnconfirmedCheckIn] = useState(false);
   const pending = useRef(false);
   const visible = useRef(true);
   useEffect(() => {
@@ -58,21 +59,25 @@ export function EmployeeAttendance({ profile, onCheckout, dashboard = false, chi
     return () => { visible.current = false; clearInterval(timer); subscription.remove(); };
   }, []);
   useEffect(() => {
-    setStateCurrent(false);
+    setStateConfirmation(null);
     setStateError(false);
     return watchOpenShift(profile.uid, (id, confirmed) => {
       setOpenShift(id);
-      setStateCurrent(confirmed);
-    }, () => { setStateCurrent(false); setStateError(true); });
+      setStateConfirmation(confirmed ? refresh : null);
+    }, () => { setStateConfirmation(null); setStateError(true); });
   }, [profile.uid, refresh]);
-  const ready = current && stateCurrent;
+  const ready = current && stateConfirmation === refresh;
   const today = shifts.find(shift => shift.day === day);
   const history = shifts.filter(shift => shift.day !== day);
+  const feedback = unconfirmedCheckIn && ready
+    ? openShift || today ? 'Check-in saved.' : 'No check-in was found. You can try again.'
+    : message;
 
   async function record(action: AttendanceAction) {
-    if (pending.current) return;
+    if (pending.current || !ready || (action === 'check-in' ? !!(openShift || today) : !openShift)) return;
     pending.current = true;
     setMessage('');
+    setUnconfirmedCheckIn(false);
     setBusy('Getting your location…');
     try {
       let location: AttendanceLocation;
@@ -88,12 +93,15 @@ export function EmployeeAttendance({ profile, onCheckout, dashboard = false, chi
       if (action === 'check-out') onCheckout();
       if (visible.current) setMessage(action === 'check-in' ? 'Check-in saved.' : 'Check-out saved.');
     } catch (failure) {
-      if (visible.current) setMessage(attendanceError(failure));
+      if (visible.current) {
+        const needsConfirmation = action === 'check-in' && isUnconfirmedAttendanceError(failure);
+        setUnconfirmedCheckIn(needsConfirmation);
+        setMessage(needsConfirmation ? 'The server did not confirm check-in. Checking saved attendance…' : attendanceError(failure));
+      }
     } finally {
       pending.current = false;
       if (visible.current) {
         setBusy('');
-        setStateCurrent(false);
         setRefresh(value => value + 1);
       }
     }
@@ -103,8 +111,8 @@ export function EmployeeAttendance({ profile, onCheckout, dashboard = false, chi
     {!dashboard && <Text style={type.body}>Today · {day} · Bangladesh time</Text>}
     <ShiftCard ready={ready} day={day} open={!!openShift} busy={busy} record={record}
       shift={openShift ? shifts.find(shift => shift.id === openShift) : today} />
-    {busy ? <Feedback tone="loading">{busy}</Feedback> : !!message &&
-      <Feedback tone={message.endsWith('saved.') ? 'success' : 'error'}>{message}</Feedback>}
+    {busy ? <Feedback tone="loading">{busy}</Feedback> : !!feedback &&
+      <Feedback tone={feedback.endsWith('saved.') ? 'success' : 'error'}>{feedback}</Feedback>}
     {!ready && !busy && <>
       {error || stateError ? <Feedback tone="error">Attendance could not load. Check your connection and account access.</Feedback>
         : <Feedback tone="loading">Connecting to the attendance server…</Feedback>}
