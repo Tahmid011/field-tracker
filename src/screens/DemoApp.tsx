@@ -38,17 +38,26 @@ function Sharing({ tracking, compact }: { tracking: ReturnType<typeof useForegro
       <Icon name="gps" />
       <Text style={type.heading}>Location sharing</Text>
     </View>
-    {(!tracking.enabled || expanded) && <Text style={type.body}>{tracking.message}</Text>}
+    <Text style={type.body}>{tracking.message}</Text>
+    {tracking.enabled && tracking.access === 'approximate' && <Text style={type.label}>
+      Approximate location only · Android limits accuracy.
+    </Text>}
     <Text style={type.caption}>{tracking.backgroundOn
-      ? 'Company admins can see your latest location during this shift while Android background sharing is enabled.'
-      : 'Company admins can see your latest location while FieldTrack is open during your shift.'}</Text>
+      ? 'Your company admins can see your latest location, including while your screen is off.'
+      : 'Sharing sends your latest location to company admins while FieldTrack is open during your shift.'}
+      {' '}Updates are about five minutes apart and may include precise GPS coordinates and reported accuracy.
+      Stop sharing here or check out to end sharing.</Text>
     <Action secondary label={tracking.enabled ? 'Stop live sharing' : 'Allow live sharing for this shift'}
-      onPress={tracking.enabled ? tracking.stop : tracking.enable} />
+      onPress={tracking.enabled ? tracking.stop : () => Alert.alert(
+        'Share your location this shift?',
+        'FieldTrack now shares up to six decimal places, which can pinpoint your location. About every five minutes while the app is open, your company admins can see your latest location, accuracy and fix time. FieldTrack uses it to check work zones. Android’s Approximate setting limits precision. Higher accuracy may use more battery. You can stop sharing here or check out. Background sharing requires separate approval.',
+        [{ text: 'Cancel', style: 'cancel' }, { text: 'Share this shift', onPress: () => tracking.enable() }],
+      )} />
     {tracking.canEnableBackground && <Action secondary disabled={tracking.backgroundBusy}
       label="Allow background sharing for this shift"
       onPress={() => Alert.alert(
         'Share location in the background?',
-        'During this shift, FieldTrack can send your approximate location to company admins while the screen is off or another app is open. Android will show a persistent notification. In Android settings, select Allow all the time. You can stop sharing here or by checking out.',
+        'During this shift, FieldTrack can send precise location, accuracy and fix time to company admins about every five minutes, even with the screen off or another app open. Android will show a persistent notification. This may use more battery. Select Allow all the time to continue. You can stop sharing here or check out.',
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Continue to permissions', onPress: () => { void tracking.enableBackground(); } }],
       )} />}
     {!!tracking.backgroundError && <Text accessibilityRole="alert" style={type.error}>{tracking.backgroundError}</Text>}

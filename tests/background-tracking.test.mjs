@@ -26,8 +26,8 @@ function fixture(expoGo = false) {
       },
     } },
     'expo-location': {
-      Accuracy: { Balanced: 3 },
-      getForegroundPermissionsAsync: async () => ({ granted: true }),
+      Accuracy: { Balanced: 3, High: 4 },
+      getForegroundPermissionsAsync: async () => ({ granted: true, android: { accuracy: state.accuracy ?? 'fine' } }),
       getBackgroundPermissionsAsync: async () => ({ granted: state.permission }),
       hasServicesEnabledAsync: async () => true,
       hasStartedLocationUpdatesAsync: async () => state.started,
@@ -81,6 +81,8 @@ function fixture(expoGo = false) {
   const fix = (timestamp, latitude) => ({ timestamp, coords: { latitude, longitude: 90, accuracy: 10 } });
   return {
     api, state, writes, options: () => options,
+    consent: () => JSON.parse(stored),
+    replaceConsent: value => { stored = JSON.stringify(value); },
     fix, live: modules['./liveTracking'],
     deliver: (locations = [fix(state.now, 23), fix(state.now - 500, 24)]) => task({ data: { locations } }),
   };
@@ -98,6 +100,45 @@ test('background handoff preserves the sharing session and explicit stop sends n
   assert.equal(state.point.fixAt, state.now);
   await api.stopBackgroundTracking();
   assert.deepEqual(state.stopSignal, { sharingId: id, sharingStoppedAt: state.now });
+});
+
+test('old consent never restores or authorizes a headless fix and renewal starts a fresh registration', async () => {
+  for (const headless of [true, false]) {
+    const { api, state, deliver, consent, replaceConsent, writes } = fixture();
+    await api.startBackgroundTracking(shift, () => true);
+    const { consentVersion, consentedAt, ...old } = consent();
+    assert.equal(consentVersion, 2);
+    assert.equal(consentedAt, state.now);
+    replaceConsent(old);
+    if (headless) await deliver();
+    else assert.equal(await api.restoreBackgroundTracking(shift.uid, shift.companyId), null);
+    assert.equal(state.started, false);
+    assert.equal(consent(), null);
+    assert.equal(writes.length, 0);
+    assert.equal(state.stopSignal.sharingId, old.sharingId);
+    assert.equal(await api.startBackgroundTracking(shift, () => true), true);
+    assert.notEqual(consent().sharingId, old.sharingId);
+    const session = await api.restoreBackgroundTracking(shift.uid, shift.companyId);
+    assert.equal(session.sharingId, consent().sharingId);
+    await deliver();
+    assert.equal(writes.length, 1);
+  }
+});
+
+test('background honors Android precision and never reuses fixes from before consent', async () => {
+  for (const [access, requested, reported] of [['fine', 4, 'precise'], ['coarse', 3, 'approximate']]) {
+    const { api, state, writes, deliver, options, fix } = fixture();
+    state.accuracy = access;
+    await api.startBackgroundTracking(shift, () => true);
+    assert.equal(options().accuracy, requested);
+    assert.equal(options().timeInterval, 300000);
+    await deliver([fix(state.now - 100, 23), null]);
+    assert.equal(writes.length, 0);
+    const accuracy = access === 'fine' ? 6.125 : 560.25;
+    await deliver([{ timestamp: state.now, coords: { latitude: 23.1234562, longitude: 90.4567889, accuracy } }]);
+    assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23.123456, 90.456789, accuracy]]);
+    assert.equal(state.point.permissionAccuracy, reported);
+  }
 });
 
 test('Expo Go skips the native task and leaves foreground sharing available', async () => {
@@ -157,7 +198,7 @@ test('background registration has a persistent notification and publishes only t
   assert.equal(options().foregroundService.killServiceOnDestroy, true);
   await deliver();
   await deliver();
-  assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23, 90, 80]]);
+  assert.deepEqual(writes, [[shift.uid, shift.companyId, shift.shiftId, 23, 90, 10]]);
   state.now += 300_000;
   await deliver();
   assert.equal(writes.length, 2);
@@ -194,6 +235,8 @@ test('a foreground write just before switching modes does not stop background sh
 test('permission withdrawal, a different account, shift end and explicit stop cancel sharing', async () => {
   for (const interrupt of [
     ({ state }) => { state.permission = false; },
+    ({ state }) => { state.accuracy = 'coarse'; },
+    ({ state }) => { state.beforeShiftRead = () => { state.accuracy = 'coarse'; }; },
     ({ state }) => { state.suspended = true; },
     ({ state }) => { state.authUid = 'other'; },
     ({ state }) => { state.changedEnvironment = true; },

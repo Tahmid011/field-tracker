@@ -31,13 +31,14 @@ function fixture() {
       stopBackgroundTracking: async () => {},
     },
     'expo-location': {
-      Accuracy: { Balanced: 3 },
-      getForegroundPermissionsAsync: async () => ({ granted: !state.denied }),
+      Accuracy: { Balanced: 3, High: 4 },
+      getForegroundPermissionsAsync: async () => ({ granted: !state.denied, android: { accuracy: state.permission ?? 'fine' } }),
       hasServicesEnabledAsync: async () => true,
       async watchPositionAsync(options, listener) {
         state.starts++;
         await state.beforeWatch?.();
         state.interval = options.timeInterval;
+        state.accuracy = options.accuracy;
         position = listener;
         return { remove() { state.stops++; } };
       },
@@ -69,8 +70,8 @@ function fixture() {
     state, render, shift, flush,
     async start() { tracking.enable(); shift('shift', true); render(); await flush(); },
     async app(next) { AppState.currentState = next; change(next); render(); await flush(); },
-    deliver: (latitude = 23, accuracy = 10, timestamp = state.now) =>
-      position({ timestamp, coords: { latitude, longitude: 90, accuracy } }),
+    deliver: (latitude = 23, accuracy = 10, timestamp = state.now, longitude = 90) =>
+      position({ timestamp, coords: { latitude, longitude, accuracy } }),
     unmount: () => effects.forEach(effect => effect.stop?.()),
   };
 }
@@ -78,6 +79,7 @@ function fixture() {
 test('pause signals only the old sharing session and preserves sensor identity across writes', async () => {
   const f = fixture();
   await f.start();
+  f.state.now += 1500;
   await f.deliver(23, 80, f.state.now - 1200);
   const first = f.state.writes[0];
   assert.equal(first.fixAt, f.state.now - 1200);
@@ -88,6 +90,40 @@ test('pause signals only the old sharing session and preserves sensor identity a
   await f.app('active');
   await f.deliver();
   assert.notEqual(f.state.writes[1].sharingId, first.sharingId);
+});
+
+test('foreground publishes six places and unrounded accuracy only for post-consent fixes', async () => {
+  const f = fixture();
+  await f.start();
+  assert.equal(f.state.accuracy, 4);
+  await f.deliver(23, 4, f.state.now - 1);
+  await f.deliver(23, -1);
+  await f.deliver(23, NaN);
+  await f.deliver(23, 5, f.state.now, Infinity);
+  assert.equal(f.state.writes.length, 0);
+  await f.deliver(23.81091268, 4.375, f.state.now, -90.3674894);
+  const [record] = f.state.writes;
+  assert.deepEqual([record.latitude, record.longitude, record.accuracy, record.permissionAccuracy],
+    [23.810913, -90.367489, 4.375, 'precise']);
+  assert.equal(record.fixAt, f.state.now);
+  assert.equal(record.coordinateDecimals, 6);
+  f.state.permission = 'coarse';
+  f.state.now += 300000;
+  await f.deliver();
+  assert.equal(f.state.writes.length, 1);
+  assert.equal(f.state.stops, 1);
+});
+
+test('approximate access stays balanced and a weak fix is reported honestly', async () => {
+  const f = fixture();
+  f.state.permission = 'coarse';
+  await f.start();
+  assert.equal(f.state.accuracy, 3);
+  await f.deliver(23.000005, 752.5);
+  assert.equal(f.state.writes[0].permissionAccuracy, 'approximate');
+  assert.equal(f.state.writes[0].accuracy, 752.5);
+  assert.equal(f.render().access, 'approximate');
+  assert.match(f.render().message, /Low accuracy/);
 });
 
 test('one hour of foreground callbacks reports every five minutes whether stationary or moving', async () => {
@@ -121,7 +157,7 @@ test('early callbacks are suppressed, scheduled movement and stationary fixes ar
   await deliver(23.00051);
   state.now += 300_000;
   await deliver(23.002);
-  assert.deepEqual(state.writes.map(p => p.latitude), [23, 23.001, 23.002]);
+  assert.deepEqual(state.writes.map(p => p.latitude), [23.00049, 23.00051, 23.002]);
 });
 
 test('permission withdrawal stops polling and ignores subsequent fixes', async () => {
@@ -147,7 +183,7 @@ test('weak, stale and offline fixes cannot block a fresh improvement or replay a
   await deliver(23, 300);
   state.now += 300000;
   await deliver(23, 15);
-  assert.deepEqual(state.writes.map(p => p.accuracy), [300, 80]);
+  assert.deepEqual(state.writes.map(p => p.accuracy), [300, 15]);
   state.now += 300000;
   state.offline = true;
   await deliver(24);

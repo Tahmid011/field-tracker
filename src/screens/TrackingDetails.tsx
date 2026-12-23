@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Person } from '../ui/controls';
 import { colors, radius, space, type } from '../ui/theme';
-import { pointDetails, type TrackingRow } from '../services/trackingRoster';
+import { externalMapUrl, pointDetails, type TrackingRow } from '../services/trackingRoster';
 import { dhaka, duration, indicators, type Status } from '../services/geofenceMonitoring';
 import { watchLatestAttendance } from '../services/geofenceFeed';
 import { useReturnNotices } from '../services/returnNotices';
@@ -30,7 +30,7 @@ export function EmployeeSummary({ row, now }: { row: TrackingRow; now: number })
         {duration(zone.state?.confirmedAt, now)} since confirmation</Text>}
     </View>
     <Text style={type.caption}>{!employee.active ? 'Account disabled' : row.stopped ? 'Sharing stopped'
-      : point ? 'Last GPS · ' + dhaka(point.updatedAt) : 'No location available'}</Text>
+      : point ? 'Last report · ' + dhaka(point.updatedAt) : 'No location available'}</Text>
   </>;
 }
 
@@ -52,8 +52,7 @@ function TrackingDetails({ row, now, onMap, onEmployee, assigned, retry }: Detai
   async function open() {
     setError(false);
     if (!point || point.expiresAt.toMillis() <= Date.now()) return;
-    const coordinates = pointDetails(point).coordinates.replace(' ', '');
-    try { await Linking.openURL('geo:' + coordinates + '?q=' + coordinates); }
+    try { await Linking.openURL(externalMapUrl(point)); }
     catch { setError(true); }
   }
   return <Card>
@@ -63,7 +62,12 @@ function TrackingDetails({ row, now, onMap, onEmployee, assigned, retry }: Detai
       : !point ? 'No current report' : row.status === 'Live' ? 'Live' : 'Last known · stale'} />
     {point && <>
       <Detail label="Coordinates" value={pointDetails(point).coordinates} />
-      <Detail label="Accuracy" value={pointDetails(point).accuracy} />
+      <Detail label="GPS fix · Dhaka" value={dhaka(point.fixAt)} />
+      <Detail label={point.fixAt ? 'Location age' : 'Report age'} value={duration(point.fixAt ?? point.updatedAt, now)} />
+      <Detail label={point.permissionAccuracy ? 'Reported accuracy' : 'Stored accuracy'} value={pointDetails(point).accuracy} />
+      {point.permissionAccuracy === 'approximate' && <Feedback>Approximate location permission. This position may cover a wide area.</Feedback>}
+      {!point.permissionAccuracy && <Text style={type.caption}>Older report. Coordinates and accuracy may have been rounded.</Text>}
+      {point.accuracy > 200 && <Feedback>Low accuracy. This fix cannot reliably establish zone membership.</Feedback>}
     </>}
     {zone?.status === 'UNKNOWN' && <Feedback>GPS is stale, uncertain or awaiting confirmation. A current exit cannot be confirmed.</Feedback>}
     {zone?.status === 'PENDING_EXIT' && <Feedback>Waiting for another reliable reading before confirming an exit.</Feedback>}

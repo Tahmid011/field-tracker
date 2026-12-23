@@ -2,7 +2,7 @@ import {
   collection, doc, onSnapshot, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 import { firebase } from '../config/firebase';
-import type { LocationObject } from 'expo-location';
+import type { LocationObject, LocationPermissionResponse } from 'expo-location';
 
 // Reporting cadence is independent of one-shot attendance and visit fixes.
 export const liveUpdateIntervalMs = 300_000;
@@ -11,6 +11,14 @@ export const liveStaleAfterMs = 480_000;
 const maxFixAgeMs = 40_000;
 const liveRetentionMs = 24 * 60 * 60 * 1000;
 export type LiveShift = { uid: string; companyId: string; shiftId: string; sharingId?: string };
+export type PermissionAccuracy = 'precise' | 'approximate' | 'unknown';
+
+export function locationAccess(permission: LocationPermissionResponse): PermissionAccuracy | undefined {
+  if (!permission.granted || permission.android?.accuracy === 'none') return;
+  if (permission.android?.accuracy === 'coarse' || permission.ios?.accuracy === 'reduced') return 'approximate';
+  if (permission.android?.accuracy === 'fine' || permission.ios?.accuracy === 'full') return 'precise';
+  return 'unknown';
+}
 
 export type LiveLocation = {
   sharingStoppedAt?: Timestamp;
@@ -21,13 +29,32 @@ export type LiveLocation = {
   latitude: number;
   longitude: number;
   accuracy: number;
+  permissionAccuracy?: PermissionAccuracy;
+  coordinateDecimals?: 6;
+  fixAt?: Timestamp;
   updatedAt: Timestamp;
   expiresAt: Timestamp;
 };
 
+export function staleAt(point: LiveLocation) {
+  const updated = point.updatedAt.toMillis();
+  return Math.min(updated, point.fixAt?.toMillis() ?? updated) + liveStaleAfterMs;
+}
+
+export function validPoint(point: LiveLocation, now: number) {
+  const { latitude, longitude, accuracy, updatedAt, expiresAt, fixAt } = point;
+  if (typeof updatedAt?.toMillis !== 'function' || typeof expiresAt?.toMillis !== 'function') return false;
+  const updated = updatedAt.toMillis();
+  const expires = expiresAt.toMillis();
+  if (fixAt !== undefined && typeof fixAt?.toMillis !== 'function') return false;
+  const fix = fixAt?.toMillis() ?? updated;
+  return [latitude, longitude, accuracy, updated, expires, fix].every(Number.isFinite) &&
+    Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && accuracy >= 0 && accuracy <= 10_000 &&
+    updated <= now && expires > now && fix >= 0 && fix <= updated + 10_000;
+}
+
 export function isLivePoint(point: LiveLocation, now: number) {
-  const age = now - point.updatedAt.toMillis();
-  return age >= 0 && age < liveStaleAfterMs && point.expiresAt.toMillis() > now;
+  return !point.sharingStoppedAt && validPoint(point, now) && now < staleAt(point);
 }
 
 // Keep timing only, never a route. Failed fixes cannot be resubmitted on reconnect.
@@ -63,6 +90,7 @@ export function clearLivePoint() {
 }
 
 export function usableFix(fix: LocationObject, interval: number) {
+  if (!fix?.coords || !Number.isFinite(fix.timestamp)) return false;
   const { latitude, longitude, accuracy } = fix.coords;
   const age = Date.now() - fix.timestamp;
   return accuracy !== null && [latitude, longitude, accuracy].every(Number.isFinite) &&
@@ -72,14 +100,17 @@ export function usableFix(fix: LocationObject, interval: number) {
 
 export async function publishLiveLocation(
   session: LiveShift, fix: LocationObject, interval: number, stillSharing: () => boolean,
+  permissionAccuracy: PermissionAccuracy = 'unknown',
 ) {
   const { uid, companyId, shiftId } = session;
   const allowed = () => stillSharing() && firebase?.auth.currentUser?.uid === uid && usableFix(fix, interval);
   if (!firebase || !allowed()) return;
   const time = Date.now();
-  const latitude = Math.round(fix.coords.latitude * 1000) / 1000;
-  const longitude = Math.round(fix.coords.longitude * 1000) / 1000;
-  const accuracy = Math.max(80, Math.round(fix.coords.accuracy!));
+  const coordinateDecimals = 6;
+  const scale = 10 ** coordinateDecimals;
+  const latitude = Math.round(fix.coords.latitude * scale) / scale;
+  const longitude = Math.round(fix.coords.longitude * scale) / scale;
+  const accuracy = fix.coords.accuracy!;
   const previous = lastAttempt?.uid === uid && lastAttempt.companyId === companyId &&
     lastAttempt.shiftId === shiftId ? lastAttempt : undefined;
   if (previous && fix.timestamp <= previous.fixTime) return;
@@ -95,7 +126,7 @@ export async function publishLiveLocation(
   const saved = await runTransaction(db, async transaction => {
     if (!allowed()) return false;
     transaction.set(point, {
-      companyId, shiftId, latitude, longitude, accuracy,
+      companyId, shiftId, latitude, longitude, accuracy, permissionAccuracy, coordinateDecimals,
       sharingId, fixAt: Timestamp.fromMillis(Math.floor(fix.timestamp)),
       updatedAt: serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + liveRetentionMs),

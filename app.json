@@ -21,7 +21,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "FieldTrack uses GPS for attendance, store visits, and live sharing you allow during an active shift.",
+          "locationWhenInUsePermission": "FieldTrack uses location for attendance and store visits. With your approval during a shift, company admins can see your precise location about every five minutes.",
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
         }

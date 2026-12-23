@@ -1,22 +1,23 @@
 import React, { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Linking, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import {
-  Camera, GeoJSONSource, Layer, LogManager, Map, Marker, type CameraRef, type MapRef, type ViewState,
+  Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef, type MapRef, type ViewState,
 } from '@maplibre/maplibre-react-native';
 import { mapLoadState } from '../config/adminMap';
-import { cameraFor, coordinate, employeePoints, groupMarkers, labelWidth, type Region } from '../services/trackingClusters';
+import { accuracyCircle, cameraFor, coordinate, employeePoints, groupMarkers, labelWidth, type Region } from '../services/trackingClusters';
 import type { Located } from '../services/trackingRoster';
 import { groupStatus } from '../services/geofenceMonitoring';
 import type { ZoneCenter, ZoneShape } from '../types/zone';
-import { zoneCamera } from '../services/zoneGeometry';
+import { zoneCamera, zonePolygon } from '../services/zoneGeometry';
 import ZoneOverlay, { type ZoneOverlayProps } from './ZoneOverlay';
+import Attribution from './MapAttribution';
 import { Action, Feedback } from '../ui/controls';
 import { colors, radius, space, type } from '../ui/theme';
 
 type Props = ZoneOverlayProps & {
   markers: Located[]; focusKey: string; styleURL: string; onSelect: (ids: string[]) => void;
   zoneFocus?: ZoneShape; onPick?: (center: ZoneCenter) => void;
-  focused?: boolean;
+  focused?: boolean; accuracyUid?: string;
   onBoundaryTap?: (point: ZoneCenter) => void; onMove?: (index: number) => void; moving?: number;
 };
 
@@ -25,9 +26,6 @@ function initialCamera({ markers, zones }: Props) {
   if (zones.length) return zoneCamera(zones[0]);
   return { center: [0, 0] as [number, number], zoom: 0 };
 }
-
-// Do not forward native HTTP errors containing the tile key to the JS console.
-LogManager.onLog(({ message }) => /apiKey=|maps\.geoapify\.com/i.test(message));
 
 const Points = memo(function Points({ markers, onSelect }: Pick<Props, 'markers' | 'onSelect'>) {
   const data = useMemo(() => employeePoints(markers), [markers]);
@@ -83,23 +81,16 @@ const Vertex = memo(function Vertex({ point, index, moving, onMove }: {
   </Marker>;
 });
 
-function Attribution() {
-  const [failed, setFailed] = useState(false);
-  const link = (url: string, label: string) => <Text accessibilityRole="link" style={styles.link}
-    onPress={() => void Linking.openURL(url).catch(() => setFailed(true))}>{label}</Text>;
-  return <View>
-    <Text style={styles.credits}>
-      {link('https://www.geoapify.com/', 'Powered by Geoapify')} · {link('https://openmaptiles.org/', '© OpenMapTiles')}
-      {' · '}{link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors')}
-    </Text>
-    {failed && <Text style={type.error}>Could not open the attribution link.</Text>}
-  </View>;
-}
-
 function EmployeeMap(props: Props) {
   const { markers, focusKey, styleURL, onSelect, zones, selectedId, preview, onPick, zoneFocus } = props;
   const { vertices, onBoundaryTap, onMove, moving } = props;
   const editing = !!onPick || !!vertices;
+  const accuracy = useMemo(() => {
+    const area = !editing && accuracyCircle(markers, props.accuracyUid);
+    if (!area) return;
+    const color = area.stale ? colors.muted : '#087F8C';
+    return { ...area, color, polygon: zonePolygon(area.circle, color) };
+  }, [markers, props.accuracyUid, editing]);
   const map = useRef<MapRef>(null);
   const camera = useRef<CameraRef>(null);
   const [state, dispatch] = useReducer(mapLoadState, 'loading');
@@ -193,6 +184,10 @@ function EmployeeMap(props: Props) {
         }}>
         <Camera ref={camera} initialViewState={initial} maxZoom={19} />
         <ZoneOverlay zones={zones} selectedId={selectedId} preview={preview} vertices={vertices} />
+        {accuracy && <GeoJSONSource id="selected-fix-accuracy" data={accuracy.polygon}>
+          <Layer id="accuracy-area" type="fill" paint={{ 'fill-color': accuracy.color, 'fill-opacity': 0.16 }} />
+          <Layer id="accuracy-edge" type="line" paint={{ 'line-color': accuracy.color, 'line-width': 2 }} />
+        </GeoJSONSource>}
         <Points markers={markers} onSelect={onSelect} />
         {vertices?.map((point, index) => <Vertex key={index} index={index} point={point}
           moving={moving === index} onMove={onMove} />)}
@@ -209,6 +204,12 @@ function EmployeeMap(props: Props) {
       onPress={() => map.current?.getCenter().then(([longitude, latitude]) => onPick({ latitude, longitude }))
         .catch(() => dispatch('error'))} />}
     {!!markers.length && !editing && <>
+      {accuracy && <>
+        <Text style={type.caption}>{accuracy.stale ? 'Stale fix · ' : ''}
+          {accuracy.legacy ? 'Stored' : 'Reported'} accuracy radius · {accuracy.circle.radiusMeters} m</Text>
+        <Action secondary icon="gps" label="Fit accuracy circle" onPress={() =>
+          camera.current?.setStop({ ...zoneCamera(accuracy.circle), duration: 0 }).catch(() => dispatch('error'))} />
+      </>}
       <Text style={type.caption}>Tap a name or dot for details. Zoom in to separate nearby names or tap a group to choose an employee.</Text>
       {props.focused && !!zones.length && <Action secondary label="Fit employee and zones" onPress={() => {
         let [west, south] = coordinate(markers[0]);
@@ -246,6 +247,4 @@ const styles = StyleSheet.create({
   name: { ...type.label, flexShrink: 1, fontSize: 13, lineHeight: 17 },
   more: { ...type.link, fontSize: 12 },
   status: { fontSize: 11, fontWeight: '700', lineHeight: 15 },
-  credits: { ...type.caption, fontSize: 12, textAlign: 'center' },
-  link: { textDecorationLine: 'underline' },
 });

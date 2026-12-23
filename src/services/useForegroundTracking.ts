@@ -6,12 +6,16 @@ import {
   requestBackgroundTrackingPermissions, restoreBackgroundTracking, startBackgroundTracking, stopBackgroundTracking,
   supportsBackgroundTracking,
 } from './backgroundTracking';
-import { liveStaleAfterMs, liveUpdateIntervalMs, publishLiveLocation, signalStop, usableFix } from './liveTracking';
+import { liveStaleAfterMs, liveUpdateIntervalMs, locationAccess, publishLiveLocation, signalStop, usableFix,
+  type PermissionAccuracy } from './liveTracking';
 import type { Profile } from '../types/account';
 
 export function useForegroundTracking(profile: Profile) {
   const { uid, companyId, role } = profile;
-  const [enabled, setEnabled] = useState(false);
+  // A prior boolean opt-in cannot be carried into a higher-precision watch.
+  const [consentedAt, setConsentedAt] = useState<number | null>(null);
+  const enabled = typeof consentedAt === 'number';
+  const [access, setAccess] = useState<PermissionAccuracy>();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [shiftId, setShiftId] = useState<string | null>(null);
   const [shiftCurrent, setShiftCurrent] = useState(false);
@@ -28,9 +32,9 @@ export function useForegroundTracking(profile: Profile) {
   const sharingEnabled = useRef(false);
   const enablingBackground = useRef(false);
 
-  function enable() {
+  function enable(at = Date.now()) {
     sharingEnabled.current = true;
-    setEnabled(true);
+    setConsentedAt(at);
   }
 
   function stop() {
@@ -38,7 +42,8 @@ export function useForegroundTracking(profile: Profile) {
     sharingEnabled.current = false;
     backgroundRequest.current++;
     setBackgroundOn(false);
-    setEnabled(false);
+    setConsentedAt(null);
+    setAccess(undefined);
     setBackgroundError('');
     if (role === 'employee') void stopBackgroundTracking().catch(() => {
       setBackgroundError('Android could not stop the location service. Check app permissions.');
@@ -86,8 +91,10 @@ export function useForegroundTracking(profile: Profile) {
         stop();
       } else {
         setBackgroundOn(!!session);
-        if (session) enable();
-        else if (wasBackground.current) stop();
+        if (session) {
+          setAccess(session.access);
+          enable(session.consentedAt);
+        } else if (wasBackground.current) stop();
       }
     }
     let restoring = false;
@@ -139,6 +146,7 @@ export function useForegroundTracking(profile: Profile) {
       checking = true;
       void restoreBackgroundTracking(uid, companyId).then(session => {
         if (!disposed && !session) stop();
+        else if (!disposed && session) setAccess(session.access);
       }).catch(() => {
         if (!disposed) setBackgroundError('Could not verify Android background sharing.');
       }).finally(() => { checking = false; });
@@ -147,7 +155,8 @@ export function useForegroundTracking(profile: Profile) {
   }, [backgroundOn, foreground, uid, companyId]);
 
   useEffect(() => {
-    if (role !== 'employee' || !enabled || !foreground || !shiftCurrent || !shiftId || backgroundOn || backgroundBusy) return;
+    if (role !== 'employee' || typeof consentedAt !== 'number' || !foreground || !shiftCurrent || !shiftId || backgroundOn || backgroundBusy) return;
+    const earliestFix = consentedAt;
     const session = { uid, companyId, shiftId };
     let cancelled = false;
     let writing = false;
@@ -173,8 +182,8 @@ export function useForegroundTracking(profile: Profile) {
 
     async function start() {
       setStatus('Waiting for GPS');
-      const permission = await Location.getForegroundPermissionsAsync();
-      if (!permission.granted) {
+      const permission = locationAccess(await Location.getForegroundPermissionsAsync());
+      if (!permission) {
         pause('Location permission is off. Allow location in Android settings, then turn sharing on again.');
         return;
       }
@@ -183,20 +192,31 @@ export function useForegroundTracking(profile: Profile) {
         return;
       }
       if (!stillSharing()) return;
+      setAccess(permission);
 
       subscription = await Location.watchPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
+        accuracy: permission === 'precise' ? Location.Accuracy.High : Location.Accuracy.Balanced,
         timeInterval: liveUpdateIntervalMs,
         distanceInterval: 0,
         mayShowUserSettingsDialog: false,
       }, async fix => {
-        if (!stillSharing() || writing || !usableFix(fix, liveUpdateIntervalMs)) return;
+        if (!stillSharing() || writing) return;
+        if (!usableFix(fix, liveUpdateIntervalMs) || fix.timestamp < earliestFix) {
+          setStatus('Waiting for a valid, fresh location fix.');
+          return;
+        }
         writing = true;
         try {
-          const sent = await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing);
+          const currentAccess = locationAccess(await Location.getForegroundPermissionsAsync());
+          if (!stillSharing()) return;
+          if (!currentAccess || currentAccess !== permission) {
+            pause('Location permission changed. Check settings, then turn sharing on again.');
+            return;
+          }
+          const sent = await publishLiveLocation(session, fix, liveUpdateIntervalMs, stillSharing, currentAccess);
           if (!cancelled && sent !== undefined && Date.now() - sent < liveStaleAfterMs) {
-            confirmedAt = sent;
-            setStatus('Live sharing on');
+            confirmedAt = fix.timestamp;
+            setStatus(fix.coords.accuracy! > 200 ? 'Sharing on · Low accuracy signal' : 'Live sharing on');
           }
         } catch {
           if (!cancelled) setStatus('Location update failed. Waiting for the next GPS reading.');
@@ -216,8 +236,8 @@ export function useForegroundTracking(profile: Profile) {
         }
         checking = true;
         try {
-          if (!await Location.hasServicesEnabledAsync() || !(await Location.getForegroundPermissionsAsync()).granted) {
-            pause('Location services or permission is off. Check settings, then turn sharing on again.');
+          if (!await Location.hasServicesEnabledAsync() || locationAccess(await Location.getForegroundPermissionsAsync()) !== permission) {
+            pause('Location services or permission changed. Check settings, then turn sharing on again.');
           }
         } catch {
           pause('GPS is unavailable. Check location settings, then turn sharing on again.');
@@ -228,7 +248,7 @@ export function useForegroundTracking(profile: Profile) {
     }
     void start().catch(() => pause('GPS is unavailable. Check location settings, then turn sharing on again.'));
     return cancel;
-  }, [role, enabled, foreground, shiftCurrent, shiftId, uid, companyId, backgroundOn, backgroundBusy]);
+  }, [role, consentedAt, foreground, shiftCurrent, shiftId, uid, companyId, backgroundOn, backgroundBusy]);
 
   const message = !enabled ? 'Live sharing off'
     : !shiftCurrent ? 'Waiting for shift confirmation'
@@ -238,7 +258,7 @@ export function useForegroundTracking(profile: Profile) {
     : status;
   return {
     confirmedShift: shiftCurrent ? shiftId : undefined,
-    message, enabled, enable, stop, backgroundOn, backgroundError, backgroundBusy, enableBackground,
+    message, enabled, enable, stop, access, backgroundOn, backgroundError, backgroundBusy, enableBackground,
     canEnableBackground: backgroundAvailable && enabled && foreground && shiftCurrent && !!shiftId && !backgroundOn,
   };
 }

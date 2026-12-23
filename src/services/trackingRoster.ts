@@ -1,7 +1,7 @@
 import type { Profile } from '../types/account';
 import type { Observation } from './geofenceMonitoring';
 import { watchAttendanceEmployees } from './attendance';
-import { isLivePoint, liveStaleAfterMs, watchLiveLocations, type LiveLocation } from './liveTracking';
+import { staleAt, validPoint, watchLiveLocations, type LiveLocation } from './liveTracking';
 
 export const filters = ['All', 'Live', 'Stale', 'Offline'] as const;
 export type Filter = typeof filters[number];
@@ -37,16 +37,6 @@ export function watchTracking(companyId: string, receive: (feed: TrackingFeed) =
   return () => { stopRoster(); stopPoints(); };
 }
 
-function validPoint(point: LiveLocation, now: number) {
-  const { latitude, longitude, accuracy, updatedAt, expiresAt } = point;
-  if (typeof updatedAt?.toMillis !== 'function' || typeof expiresAt?.toMillis !== 'function') return false;
-  const updated = updatedAt.toMillis();
-  const expires = expiresAt.toMillis();
-  return [latitude, longitude, accuracy, updated, expires].every(Number.isFinite) &&
-    Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && accuracy >= 0 && accuracy <= 10_000 &&
-    updated <= now && expires > now;
-}
-
 export function trackingRoster(companyId: string, feed: TrackingFeed, now: number) {
   const current = feed.rosterCurrent && feed.pointsCurrent;
   const latest = new Map<string, LiveLocation>();
@@ -63,9 +53,9 @@ export function trackingRoster(companyId: string, feed: TrackingFeed, now: numbe
       rows.push({ employee, stopped: !!point?.sharingStoppedAt, status: current ? 'Offline' : 'Unknown' });
       continue;
     }
-    const live = current && isLivePoint(point, now);
-    nextChange = Math.min(nextChange, point.expiresAt.toMillis(),
-      live ? point.updatedAt.toMillis() + liveStaleAfterMs : Infinity);
+    const deadline = staleAt(point);
+    const live = current && now < deadline;
+    nextChange = Math.min(nextChange, point.expiresAt.toMillis(), live ? deadline : Infinity);
     rows.push({ employee, point, status: live ? 'Live' : 'Stale' });
   }
   return { rows, current, nextChange };
@@ -88,10 +78,17 @@ export function selectedEmployees(markers: Located[], ids: string[]) {
 }
 
 export function pointDetails(point: LiveLocation) {
+  // Do not imply extra precision for older three-decimal records.
+  const format = (n: number) => !point.permissionAccuracy && Number(n.toFixed(3)) === n ? n.toFixed(3) : n.toFixed(6);
   return {
     timestamp: new Date(point.updatedAt.toMillis()).toLocaleString(undefined,
       { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Dhaka' }),
-    coordinates: `${point.latitude.toFixed(3)}, ${point.longitude.toFixed(3)}`,
-    accuracy: `±${Math.round(point.accuracy)} m`,
+    coordinates: `${format(point.latitude)}, ${format(point.longitude)}`,
+    accuracy: point.accuracy === 0 ? '0 m reported · Uncertainty unavailable' : `±${point.accuracy} m`,
   };
+}
+
+export function externalMapUrl(point: LiveLocation) {
+  const coordinates = pointDetails(point).coordinates.replace(' ', '');
+  return 'geo:' + coordinates + '?q=' + coordinates;
 }

@@ -109,6 +109,7 @@ test('pending text, photo and voice retain IDs, reject switched sessions and cle
 test('expired, future and eight-minute-old GPS points are never live', () => {
   const f = fixture();
   const live = (updated, expires = 900000) => f.isLivePoint({
+    latitude: 23.123456, longitude: 90.123456, accuracy: 4.5,
     updatedAt: { toMillis: () => updated }, expiresAt: { toMillis: () => expires },
   }, 600000);
   assert.equal(live(120001), true);

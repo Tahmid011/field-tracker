@@ -322,7 +322,11 @@ service cloud.firestore {
         let shift = get(/databases/$(database)/documents/attendanceState/$(uid)).data;
         return point.keys().hasAll(['companyId', 'shiftId', 'latitude', 'longitude', 'accuracy', 'updatedAt', 'expiresAt']) &&
           point.keys().hasOnly(['companyId', 'shiftId', 'latitude', 'longitude', 'accuracy', 'updatedAt', 'expiresAt',
-            'sharingId', 'fixAt']) && validFix(point) &&
+            'sharingId', 'fixAt', 'permissionAccuracy', 'coordinateDecimals']) && validFix(point) &&
+          (!('coordinateDecimals' in point) || ('permissionAccuracy' in point &&
+            point.coordinateDecimals is int && point.coordinateDecimals == 6)) &&
+          (!('permissionAccuracy' in point) || ('fixAt' in point &&
+            point.permissionAccuracy in ['precise', 'approximate', 'unknown'])) &&
           point.companyId == member().companyId && shift.companyId == point.companyId &&
           shift.employeeUid == uid && point.shiftId is string && point.shiftId == shift.shiftId &&
           point.latitude is number && point.latitude >= -90 && point.latitude <= 90 &&

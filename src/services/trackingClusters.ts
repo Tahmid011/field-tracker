@@ -1,6 +1,7 @@
 import type { FeatureCollection, Point } from 'geojson';
 import type { InitialViewState, LngLat } from '@maplibre/maplibre-react-native';
 import type { Located } from './trackingRoster';
+import type { ZoneCircle } from '../types/zone';
 import { indicators } from './geofenceMonitoring';
 
 export const labelWidth = 136;
@@ -9,6 +10,17 @@ export type Region = { latitude: number; longitude: number; longitudeDelta: numb
 
 export function coordinate({ point }: Located): LngLat {
   return [point.longitude, point.latitude];
+}
+
+// Look up the latest authorized marker every time. Never retain a separate location.
+export function accuracyCircle(markers: Located[], uid?: string) {
+  if (!uid) return;
+  const selected = markers.find(row => row.employee.uid === uid);
+  if (!selected) return;
+  const { latitude, longitude, accuracy } = selected.point;
+  if (!(accuracy > 0 && accuracy <= 10000) || Math.abs(latitude) > 85) return;
+  const circle: ZoneCircle = { latitude, longitude, radiusMeters: accuracy };
+  return { circle, stale: selected.status !== 'Live', legacy: !selected.point.permissionAccuracy };
 }
 
 // This is an in-memory overlay. The basemap URL never contains employee data.

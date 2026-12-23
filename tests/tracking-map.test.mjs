@@ -23,9 +23,10 @@ const point = (employeeUid, extras = {}) => ({
   updatedAt: timestamp(now - 300000), expiresAt: timestamp(now + 86400000), ...extras,
 });
 const live = load('liveTracking');
-const { trackingRoster, filterRoster, locatedEmployees, selectedEmployees, pointDetails } =
+const { trackingRoster, filterRoster, locatedEmployees, selectedEmployees, pointDetails, externalMapUrl } =
   load('trackingRoster', { './liveTracking': live });
-const { groupMarkers, cameraFor, employeePoints } = load('trackingClusters');
+const { accuracyCircle, groupMarkers, cameraFor, employeePoints } = load('trackingClusters');
+const { zonePolygon } = load('zoneGeometry');
 const { mapConfig, mapLoadState } = load('../config/adminMap');
 const roster = (employees, points, time = now) => trackingRoster('A', {
   employees, points, rosterCurrent: true, pointsCurrent: true,
@@ -58,10 +59,46 @@ test('rejects expired, future, invalid GPS and malformed timestamps without hidi
     { accuracy: -1 }, { accuracy: 10001 }, { accuracy: null }, { latitude: '23' },
     { expiresAt: timestamp(now) }, { expiresAt: {} }, { updatedAt: null },
     { updatedAt: timestamp(NaN) }, { updatedAt: timestamp(now + 1) },
+    { fixAt: {} }, { fixAt: timestamp(NaN) }, { fixAt: timestamp(now + 60000) },
   ]) {
     const { rows } = roster([employee('1'), employee('2')], [point('1', bad), point('2', { latitude: 0, longitude: 0 })]);
     assert.deepEqual(locatedEmployees(rows).map(r => r.employee.uid), ['2']);
   }
+});
+
+test('the map, details, external link and selected radius use the same precise fix', () => {
+  const fix = point('x', { latitude: 23.000007, longitude: 90.456789, accuracy: 3.875,
+    permissionAccuracy: 'precise', fixAt: timestamp(now - 310000) });
+  const markers = locatedEmployees(roster([employee('x')], [fix]).rows);
+  assert.equal(pointDetails(fix).coordinates, '23.000007, 90.456789');
+  assert.equal(pointDetails(fix).accuracy, '±3.875 m');
+  assert.equal(externalMapUrl(fix), 'geo:23.000007,90.456789?q=23.000007,90.456789');
+  assert.deepEqual(employeePoints(markers).features[0].geometry.coordinates, [90.456789, 23.000007]);
+  const area = accuracyCircle(markers, 'x');
+  assert.deepEqual(area.circle, { latitude: fix.latitude, longitude: fix.longitude, radiusMeters: 3.875 });
+  const ring = zonePolygon(area.circle, 'blue').geometry.coordinates[0];
+  assert.deepEqual(ring[0], ring.at(-1));
+  assert.ok(Math.abs((ring[0][1] - fix.latitude) * 111195 - fix.accuracy) < 0.001);
+  assert.equal(accuracyCircle(markers, 'different'), undefined);
+  assert.equal(accuracyCircle(markers), undefined);
+  assert.equal(accuracyCircle([], 'x'), undefined);
+  const changed = { ...fix, latitude: 23.000015, accuracy: 250.5 };
+  const updated = accuracyCircle(locatedEmployees(roster([employee('x')], [changed]).rows), 'x');
+  assert.equal(updated.circle.latitude, 23.000015);
+  assert.equal(updated.circle.radiusMeters, 250.5);
+});
+
+test('freshness expires from the older fix time, legacy reports fall back to upload time, stopped points disappear', () => {
+  const staff = [employee('x')];
+  const fix = point('x', { fixAt: timestamp(now - 310000), permissionAccuracy: 'approximate' });
+  assert.equal(roster(staff, [fix]).nextChange, now + 170000);
+  const aged = roster(staff, [fix], now + 170000).rows;
+  assert.equal(aged[0].status, 'Stale');
+  assert.equal(accuracyCircle(aged, 'x').stale, true);
+  assert.equal(roster(staff, [point('x')], now + 170000).rows[0].status, 'Live');
+  const stopped = { ...fix, sharingStoppedAt: timestamp(now) };
+  assert.equal(live.isLivePoint(stopped, now), false);
+  assert.equal(accuracyCircle(locatedEmployees(roster(staff, [stopped]).rows), 'x'), undefined);
 });
 
 test('list and marker search match name or employee ID with the same status filter', () => {

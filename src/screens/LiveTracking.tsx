@@ -50,11 +50,11 @@ export default function LiveTracking({ companyId, foreground, target, onEmployee
   // A single wake-up for the earliest GPS expiry, geofence deadline or duration tick.
   useEffect(() => {
     const next = Math.min(roster.nextChange, nextChange,
-      rows.some(row => row.zone.state?.incidentId) ? now + 60000 : Infinity);
+      ids.length === 1 || rows.some(row => row.zone.state?.incidentId) ? now + 60000 : Infinity);
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => setNow(Date.now()), Math.max(1, Math.ceil(next - Date.now())));
     return () => clearTimeout(timer);
-  }, [roster.nextChange, nextChange, rows, now]);
+  }, [roster.nextChange, nextChange, rows, now, ids.length]);
 
   const matches = useMemo(() => focused ? rows.filter(r => r.employee.uid === focused)
     : byZone(filterRoster(rows, search, filter), zone), [rows, focused, search, filter, zone]);
@@ -138,11 +138,12 @@ export default function LiveTracking({ companyId, foreground, target, onEmployee
         </>}
         {!matches.length && <Feedback>{rows.length ? 'No employees match these filters.' : 'No company employees to show.'}</Feedback>}
         {map && matches.length > markers.length && <Feedback>{(matches.length - markers.length) + ' without a location. See List View for names.'}</Feedback>}
-        <TrackingSheet rows={selection} select={select} now={now} assigned={zones.assigned} retry={zones.retry}
+        <TrackingSheet rows={selection} select={select} now={ids.length === 1 ? Date.now() : now} assigned={zones.assigned} retry={zones.retry}
           onMap={onMap} onEmployee={onEmployee} />
       </>)}
     </>}
     {map && <TrackingMap companyId={companyId} markers={markers} employees={feed.employees ?? []}
+      accuracyUid={selection.length === 1 ? selection[0].employee.uid : focused}
       paused={paused} feed={zones.catalog} retry={zones.retry} focused={focused ? zones.assigned : undefined}
       onSelect={select} focusKey={JSON.stringify([filter, zone, focused, search.trim().toLowerCase()])} />}
     {!paused && (!map || (!focused && filter === 'Offline')) && <>
