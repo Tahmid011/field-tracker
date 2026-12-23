@@ -8,9 +8,11 @@ export type VisitDraft = VisitFields & {
   photos: string[];
   photoKeys: string[];
   location?: AttendanceLocation;
+  placeName?: string;
 };
 export type StoreVisit = VisitFields & {
   id: string;
+  companyId: string;
   employeeUid: string;
   employeeName: string | null;
   employeeId: string | null;
@@ -18,6 +20,8 @@ export type StoreVisit = VisitFields & {
   designation: string | null;
   createdAt: Timestamp;
   location: AttendanceLocation;
+  placeName?: string;
   photoTypes: string[];
+  photoThumbnails?: boolean[];
   photoFilenames?: string[];
 };

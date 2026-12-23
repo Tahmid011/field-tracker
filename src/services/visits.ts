@@ -5,8 +5,9 @@ import { emulatorHost, firebase, firebaseMode, firebaseProjectId, isEmulator } f
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { attendanceLocation } from './attendance';
+import { resolveVisitPlace } from './visitLocation';
 import { requireTransferProfile, singleTransfer, waitForTransfer } from './transfers';
-import { optimizePhoto, persistPhoto, photoData, removePhoto } from './photos';
+import { optimizePhoto, persistPhoto, photoData, removePhoto, visitThumbnailData } from './photos';
 
 export const maxPhotos = 4;
 
@@ -119,7 +120,8 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
         throw new Error('Check the optimized photo for readable labels, then retry this visit.');
       }
       update(draft, `Uploading photo ${index + 1} of ${photos.length}…`);
-      data = await call<UploadReceipt>('upload', { index, image: await photoData(photos[index]) });
+      const thumbnail = await visitThumbnailData(photos[index]);
+      data = await call<UploadReceipt>('upload', { index, image: await photoData(photos[index]), thumbnail });
     }
     if (data.saved) {
       await clearVisitDraft(profile);
@@ -135,15 +137,28 @@ async function resumeVisit(profile: Profile, initial: VisitDraft, retry: boolean
     if (location.accuracy < 0 || location.accuracy > 100) {
       throw new Error('GPS accuracy is worse than 100 m. Enable precise location and retry.');
     }
-    await persist({ ...draft, location }, 'Saving visit…');
+    // Persist the fix first. A resumed draft skips both the sensor and the
+    // optional lookup, even after a timeout, crash or lost submit response.
+    await persist({ ...draft, location }, 'Looking up the visit area…');
+    requireTransferProfile(profile);
+    const placeName = await resolveVisitPlace(location);
+    if (placeName) {
+      draft = { ...draft, placeName };
+      // The GPS-only draft is already durable if caching the extra label fails.
+      await AsyncStorage.setItem(draftKey(profile), JSON.stringify(draft)).catch(() => {});
+    }
+    update(draft, 'Saving visit…');
   }
-  const result = await call<{ saved: true }>('submit', { storeName, address, notes, photoKeys: draft.photoKeys, location: draft.location });
+  const result = await call<{ saved: true }>('submit', { storeName, address, notes, photoKeys: draft.photoKeys,
+    location: draft.location, ...(draft.placeName && { placeName: draft.placeName }) });
   if (result.saved !== true) throw new Error('The server did not confirm the visit. Retry this draft.');
   await clearVisitDraft(profile);
 }
 
-export async function loadVisitPhoto(profile: Profile, visitId: string, index: number) {
-  const { data } = await visitCall<{ image: string; contentType: string }>(profile)({ action: 'photo', visitId, index });
+export async function loadVisitPhoto(profile: Profile, visitId: string, index: number, action: 'photo' | 'thumbnail') {
+  requireTransferProfile(profile);
+  const { data } = await visitCall<{ image: string; contentType: string }>(profile, isEmulator ? 180_000 : 60_000)({ action, visitId, index });
+  requireTransferProfile(profile);
   return `data:${data.contentType};base64,${data.image}`;
 }
 

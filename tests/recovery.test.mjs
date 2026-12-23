@@ -6,7 +6,7 @@ import ts from 'typescript';
 function fixture() {
   const profile = { uid: 'worker', companyId: 'a' };
   const auth = { currentUser: profile };
-  const state = { profile, auth, calls: [], storage: new Map() };
+  const state = { profile, auth, calls: [], storage: new Map(), fixes: 0, lookups: 0 };
   const modules = {
     '../config/firebase': { firebase: { auth, db: {}, functions: {} } },
     '@react-native-async-storage/async-storage': { __esModule: true, default: {
@@ -21,9 +21,18 @@ function fixture() {
       encodeChatAttachment: async () => 'bytes',
       uploadChatMedia: (_, payload) => state.send(payload),
     },
-    './attendance': { attendanceLocation: async () => ({ latitude: 23, longitude: 90, accuracy: 10 }) },
+    './attendance': { attendanceLocation: async () => {
+      state.fixes++;
+      return { latitude: 23.81234567, longitude: 90.36234567, accuracy: 4.375 };
+    } },
+    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-location': { reverseGeocodeAsync: async point => {
+      state.lookups++;
+      state.geocoded = point;
+      return state.geocoder();
+    } },
   };
-  for (const name of ['transfers', 'chat', 'visits', 'liveTracking']) {
+  for (const name of ['transfers', 'chat', 'visitLocation', 'visits', 'liveTracking']) {
     const source = readFileSync(new URL('../src/services/' + name + '.ts', import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(source, { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
@@ -50,6 +59,7 @@ test('attendance waits for matching confirmation and blocks concurrent attempts 
 
 test('lost upload and final responses resume existing photos and visit ID', async () => {
   const f = fixture();
+  f.geocoder = () => [{ district: 'Mirpur-10', city: 'Dhaka', country: 'Bangladesh' }];
   const draft = { visitId: 'same', shiftId: 'shift', photos: ['cache:a','cache:b'], photoKeys: ['first'] };
   const saved = new Set();
   f.send = async payload => {
@@ -61,6 +71,8 @@ test('lost upload and final responses resume existing photos and visit ID', asyn
       return { saved: false, photoKey: 'second' };
     }
     assert.deepEqual(payload.photoKeys, ['first', 'second']);
+    assert.deepEqual(payload.location, { latitude: 23.81234567, longitude: 90.36234567, accuracy: 4.375 });
+    assert.equal(payload.placeName, 'Mirpur-10, Dhaka, Bangladesh');
     if (!saved.has(payload.visitId)) {
       saved.add(payload.visitId);
       throw new Error('lost reply');
@@ -76,7 +88,31 @@ test('lost upload and final responses resume existing photos and visit ID', asyn
   assert.equal((await f.loadVisitDraft(f.profile)).photoKeys.length, 2);
   await retry();
   assert.equal(saved.size, 1);
+  assert.equal(f.fixes, 1);
+  assert.equal(f.lookups, 1);
+  assert.deepEqual(f.geocoded, { latitude: 23.81234567, longitude: 90.36234567 });
   assert.deepEqual(f.calls, ['recoverUpload', 'recoverUpload', 'submit', 'submit']);
+  assert.equal(await f.loadVisitDraft(f.profile), null);
+});
+
+test('a failed geocoder cannot block a visit or repeat after a failed submit', async () => {
+  const f = fixture();
+  f.geocoder = () => { throw new Error('Network unavailable'); };
+  const draft = { visitId: 'same', shiftId: 'shift', photos: ['saved'], photoKeys: ['first'], address: 'Shop 5' };
+  f.storage.set('@fieldtrack/visit/' + JSON.stringify([null,null,null,'a','worker']), JSON.stringify(draft));
+  let tries = 0;
+  f.send = async payload => {
+    assert.equal(payload.action, 'submit');
+    assert.equal(payload.address, 'Shop 5');
+    assert.equal('placeName' in payload, false);
+    assert.equal(payload.location.accuracy, 4.375);
+    if (++tries === 1) throw new Error('unconfirmed');
+    return { saved: true };
+  };
+  await assert.rejects(f.submitVisit(f.profile, draft, true, noop), /unconfirmed/);
+  await f.submitVisit(f.profile, draft, true, noop);
+  assert.equal(f.fixes, 1);
+  assert.equal(f.lookups, 1);
   assert.equal(await f.loadVisitDraft(f.profile), null);
 });
 

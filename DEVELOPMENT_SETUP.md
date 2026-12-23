@@ -245,9 +245,81 @@ Use the device ID printed by ADB if it differs. Use the existing public Firebase
 2. Sign in with an existing employee test account. Open **Visits** before checking in and verify **Submit visit with GPS** is disabled. Set a location in the emulator's Extended Controls and check in from **Attendance**.
 3. In **Visits**, enter a store name and address, add an optional note, then take two photos. Confirm both previews appear. Submit and open the saved visit in **My visit history**. Verify its timestamp, GPS, and both photos.
 4. Start another visit and interrupt the app's connection during upload. Reconnect, reopen **Visits**, and tap **Retry visit**. Verify the draft produces one history entry. A retry can reuse uploaded photos. If Android has cleared an unuploaded source photo from its cache, discard the unfinished draft and retake the photos.
-5. Sign in with a same-company admin account and open **Visits**. Filter by the employee and the visit date in Dhaka time. View the visit details and load its photos. Verify a different employee cannot see the visit in their history.
+5. Sign in with a same-company admin account and open **Visits**. Filter by the employee and the visit date in Dhaka time. Open the visit details and check the photo strip. Verify a different employee cannot see the visit in their history.
+
+### Phase 3C-1 · Visit photo gallery
+
+Use the existing development client with updated JavaScript and the local
+`storeVisit`, `deleteVisitPreview` and `archiveVisitPreview` Functions. No new
+native module is required. Test with synthetic visits and authorized accounts.
+
+1. Submit portrait and landscape photos. Check orientation and readable details in both **My visit history** and **Company visit history**.
+2. Expand one visit, scroll the strip, open a thumbnail, pinch to zoom, pan, reset to fit and swipe. Check the counter, Close and Android Back. Verify an older visit waits for **View original**.
+3. Retry an interrupted upload and check one visit with one preview per new photo. Confirm the ZIP includes only numbered main photos and the manifest. Use the isolated integration suite for deletion tests.
+
+The app derives JPEG thumbnails from the reviewed photos with Expo ImageManipulator
+before upload. Both dimensions are bounded to 320 px. The encoder tries lower
+quality and then 240 px if needed. The maximum is 40,000 bytes and simple scenes
+can be smaller than 20 KB. The main photo still has an exclusive 500,000-byte
+limit. The same callable receives both images and uses create-only writes.
+Receipt recovery checks the preview before accepting a paired upload. Existing
+main paths, content keys and export filenames stay unchanged.
+
+Only the server sets the ordered `photoThumbnails` availability flags on the
+visit. Each derivative lives under the existing visit directory at
+`thumbs/{index}-{photoKey}.jpg`. Both reads use authenticated callable checks.
+The thumbnail path also checks that the parent exists. Deleting or archiving
+a parent triggers removal of its preview. Check bucket region, event delivery,
+versioning, backups and soft delete before any rollout. No expiry policy for
+originals is installed by this feature. The same retention review applies to
+both objects. The server checks thumbnail JPEG headers, dimensions and size.
+It cannot prove a client-supplied preview depicts the submitted original.
+
+Only the expanded, server-confirmed visit requests visible previews. Tapping
+or changing viewer pages requests one full photo. Simultaneous requests share
+one download. The app cache holds up to 48 data URIs and 8 million characters
+for five minutes per verified session, with no gallery files written to disk.
+Already displayed images can remain visible until the viewer or details close.
+
+**Capacity estimate.** At 300 employees × 10 photos per workday, 3,000 previews
+add about 60–120 MB/day or 5.4–10.8 GB over 90 upload days (8.1 GB at 30 KB).
+For 90 calendar days multiply the daily figure by the actual workdays.
+Each preview adds one Storage write and one metadata lookup on submission,
+with no separate upload callable or Firestore document write. One uncached
+preview view adds a callable, three Firestore document reads, a parent existence
+check and a thumbnail download. At one view per photo that is 3,000 calls,
+9,000 Firestore reads and 6,000 Storage reads/day. Base64 adds about one third
+to image transport. Budget separately for full-photo opens, retries and cleanup.
+Deleting 3,000 paired originals typically adds 3,000 thumbnail deletes, 6,000
+metadata checks and 6,000 trigger invocations including the thumbnail events.
+Bucket-wide triggers also receive unrelated deletion or archive events and
+immediately skip them. Actual billing depends on usage and bucket settings.
 
 Run `npx.cmd tsc --noEmit` and `npm.cmd run test:visits` for automated checks. The visit suite uses an isolated demo project, separate emulator ports, and its own Storage scratch directory.
+
+### Phase 3C-2 · Saved visit locations
+
+Use the existing development client and updated local `storeVisit` callable.
+When a new visit fix has been saved to the draft, the foreground app can
+make one device reverse-geocoding request using just that latitude and longitude.
+The device provider may use its network service. Waiting ends after two seconds
+or when the app leaves the foreground. Late results are ignored. A retry with
+a saved fix skips the lookup. The optional `placeName` is client-supplied
+display text, limited to 160 characters in the existing visit write. GPS
+and the required employee-entered store address remain separate.
+
+On Samsung, compare a new visit in **My visit history** and **Company visit
+history**. Check that an older visit without a name shows the store address.
+Open **GPS Details** to compare the recorded values. **View on Map** requests
+Geoapify tiles for the saved area only while the map is mounted. Pan, zoom and
+recenter on the marker. Check the accuracy circle and Dhaka visit time.
+**Get Directions** passes the saved destination to an external navigation
+app, a maps handler or a browser. A maps handler may require tapping Directions
+again. With no handler, copy the coordinates from the expanded details.
+Viewing history requests no location permission and performs no geocoding.
+
+Run `node --test tests/visit-location.test.mjs tests/recovery.test.mjs` and
+the isolated visits suite above to check retries, accuracy and authorization.
 
 ## Phase 5 notices on Pixel 7
 

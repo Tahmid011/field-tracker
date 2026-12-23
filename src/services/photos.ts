@@ -81,3 +81,24 @@ export async function photoData(uri: string) {
   }
   return data;
 }
+
+// Use the exact reviewed, orientation-normalized JPEG. Always release the
+// temporary derivatives, including failed attempts. No picker file is touched.
+export async function visitThumbnailData(uri: string) {
+  const native: typeof import('expo-image-manipulator') = require('expo-image-manipulator');
+  for (const edge of [320, 240]) {
+    const context = native.ImageManipulator.manipulate(uri, { maxWidth: edge, maxHeight: edge });
+    try {
+      const image = await context.renderAsync();
+      try {
+        for (const compress of [0.86, 0.72, 0.55]) {
+          const output = await image.saveAsync({ format: native.SaveFormat.JPEG, compress });
+          try {
+            if (new File(output.uri).size <= 40_000) return await photoData(output.uri);
+          } finally { removePhoto(output.uri); }
+        }
+      } finally { image.release(); }
+    } finally { context.release(); }
+  }
+  throw new Error('Could not prepare a small photo preview. Retry this visit.');
+}

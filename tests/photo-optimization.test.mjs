@@ -61,6 +61,7 @@ function fixture(sizes) {
       removeItem: async key => store.delete(key),
     } },
     './attendance': { attendanceLocation: async () => ({ accuracy: 10 }) },
+    './visitLocation': { resolveVisitPlace: async () => undefined },
   };
   for (const name of ['photos', 'transfers', 'visits', 'chatMedia', 'chat']) {
     const source = readFileSync('src/services/' + name + '.ts', 'utf8');
@@ -114,15 +115,32 @@ test('an unachievable byte target stops for a crop or retake and keeps the sourc
   assert.equal(f.attempts.length, 20);
 });
 
-test('visits keep preview bytes in durable storage and reuse the same upload after interruption', async () => {
-  const f = fixture([321000]);
+test('visit thumbnails use bounded aspect-preserving decodes, retry quality and release temporary JPEGs', async () => {
+  const f = fixture([52000, 40001, 40000]);
+  const original = jpeg(321000);
+  f.files.set('reviewed', original);
+  assert.equal(Buffer.from(await f.visitThumbnailData('reviewed'), 'base64').length, 40000);
+  assert.deepEqual(f.attempts, [['reviewed',320,0.86], ['reviewed',320,0.72], ['reviewed',320,0.55]]);
+  assert.deepEqual([...f.files.keys()], ['reviewed']);
+  assert.equal(f.files.get('reviewed'), original);
+  await assert.rejects(f.visitThumbnailData('reviewed'), /small photo preview/);
+  assert.equal(f.attempts.at(-1)[1], 240);
+  assert.equal(f.files.size, 1);
+});
+
+test('a lost visit upload receipt recovers both photos without regenerating or uploading a duplicate thumbnail', async () => {
+  const f = fixture([321000, 26000]);
   f.files.set('original', jpeg(5000000));
   const uri = await f.pickPhoto(true);
   const expected = await f.photoData(uri);
   const uploads = [];
   f.send = async payload => {
-    if (payload.action === 'recoverUpload') return { saved: false, photoKey: null };
-    if (payload.action === 'submit') return { saved: true };
+    if (payload.action === 'recoverUpload') return { saved: false, photoKey: 'receipt' };
+    if (payload.action === 'submit') {
+      assert.deepEqual(payload.photoKeys, ['receipt']);
+      return { saved: true };
+    }
+    assert.equal(Buffer.from(payload.thumbnail, 'base64').length, 26000);
     uploads.push([payload.visitId, payload.image === expected]);
     if (uploads.length === 1) throw new Error('offline');
     return { saved: false, photoKey: 'receipt' };
@@ -133,8 +151,8 @@ test('visits keep preview bytes in durable storage and reuse the same upload aft
   assert.match(saved.photos[0], /^private\//);
   assert.equal(f.files.has(uri), false);
   await f.submitVisit(f.profile, saved, true, () => {});
-  assert.deepEqual(uploads, [['stable', true], ['stable', true]]);
-  assert.equal(f.attempts.length, 1);
+  assert.deepEqual(uploads, [['stable', true]]);
+  assert.equal(f.attempts.length, 2);
   assert.deepEqual([...f.files.keys()], ['original']);
 });
 
@@ -167,7 +185,7 @@ test('private and group outboxes reuse optimized bytes and ID only in the same s
 });
 
 test('pre-upgrade copies are replaced locally once, retaining old outbox IDs and visit receipts', async () => {
-  const f = fixture([400000, 450000]);
+  const f = fixture([400000, 450000, 30000]);
   const room = { kind: 'group', id: 'room' };
   const chat = await f.queueChatMessage(f.profile, room, 'pending');
   const chatKey = [...f.store.keys()][0];
@@ -191,12 +209,13 @@ test('pre-upgrade copies are replaced locally once, retaining old outbox IDs and
     assert.equal(payload.index, 1);
     if (payload.action === 'recoverUpload') return { saved: false, photoKey: null };
     assert.equal(Buffer.from(payload.image, 'base64').length, 450000);
+    assert.equal(Buffer.from(payload.thumbnail, 'base64').length, 30000);
     return { saved: false, photoKey: 'new' };
   };
   await assert.rejects(f.submitVisit(f.profile, draft, true, () => {}), /Check the optimized photo/);
   const restored = await f.loadVisitDraft(f.profile);
   assert.ok(f.files.has(restored.photos[1]));
   await f.submitVisit(f.profile, restored, true, () => {});
-  assert.equal(f.attempts.length, 2);
+  assert.equal(f.attempts.length, 3);
   assert.ok(f.files.has('legacy'));
 });

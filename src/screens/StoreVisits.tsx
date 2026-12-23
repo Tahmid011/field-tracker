@@ -1,14 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, Badge, Card, Detail, Feedback, Field, FilterChip, Icon } from '../ui/controls';
 import { colors, radius, space, type } from '../ui/theme';
 import { pickPhoto, removePhoto } from '../services/photos';
 import PhotoExport from './PhotoExport';
+import VisitGallery from './VisitGallery';
+import VisitLocationDetails from './VisitLocationDetails';
+import { visitLabels } from '../services/visitLocation';
+import { createVisitMedia } from '../services/visitMedia';
 import type { Profile } from '../types/account';
 import type { StoreVisit, VisitDraft, VisitFields } from '../types/visit';
 import { watchAttendanceEmployees } from '../services/attendance';
 import {
-  clearVisitDraft, createVisitDraft, loadVisitDraft, loadVisitPhoto, maxPhotos,
+  clearVisitDraft, createVisitDraft, loadVisitDraft, maxPhotos,
   submitVisit, visitDateRange, watchVisits,
 } from '../services/visits';
 
@@ -166,6 +170,7 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
     {busy ? <Feedback tone="loading">{busy}</Feedback> : !!message &&
       <Feedback tone={message === 'Visit saved.' ? 'success' : 'error'}>{message}</Feedback>}
     {!loaded && !!message && <Action secondary label="Reload draft" onPress={() => { setMessage(''); setAttempt(value => value + 1); }} />}
+    {!draft && <Text style={type.caption}>Your device may use the visit GPS coordinates to look up the area name. The address you enter stays separate.</Text>}
     <Action label={draft && busy ? 'Please wait…' : draft ? 'Retry visit' : 'Submit visit with GPS'} icon="gps"
       disabled={!loaded || !!busy || shiftEnded || !current || (!draft && !shiftId)}
       onPress={() => void save()} />
@@ -173,13 +178,13 @@ function EmployeeVisitForm({ profile, confirmedShift: shiftId }: VisitProps) {
   </Card>;
 }
 
-function PhotoPreview({ uri, label, onError }: { uri: string; label: string; onError?: () => void }) {
+function PhotoPreview({ uri, label }: { uri: string; label: string }) {
   const [expanded, setExpanded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   if (unavailable) return <Text style={type.error}>{label} unavailable</Text>;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={`Enlarge ${label}`} onPress={() => setExpanded(true)}>
-      <Image source={{ uri }} style={styles.image} onError={() => { setUnavailable(true); onError?.(); }} />
+      <Image source={{ uri }} style={styles.image} onError={() => setUnavailable(true)} />
     </Pressable>
     {expanded && <Modal onRequestClose={() => setExpanded(false)}>
       <View style={styles.preview}>
@@ -190,25 +195,20 @@ function PhotoPreview({ uri, label, onError }: { uri: string; label: string; onE
   </>;
 }
 
-function VisitPhoto({ profile, visitId, index }: { profile: Profile; visitId: string; index: number }) {
-  const [uri, setUri] = useState('');
-  const [status, setStatus] = useState('');
-  async function open() {
-    setStatus('Loading photo…');
-    try { setUri(await loadVisitPhoto(profile, visitId, index)); }
-    catch { setStatus('Photo could not load.'); return; }
-    setStatus('');
-  }
-  const loading = status === 'Loading photo…';
-  return <View style={styles.photo}>
-    {uri ? <PhotoPreview uri={uri} label={`Visit photo ${index + 1}`}
-      onError={() => { setUri(''); setStatus('Photo could not display.'); }} />
-      : <Action secondary icon="photo" label={`Load photo ${index + 1}`} disabled={loading} onPress={() => void open()} />}
-    {!!status && <Feedback tone={loading ? 'loading' : 'error'}>{status}</Feedback>}
+function VisitPlace({ visit }: { visit: StoreVisit }) {
+  const { name, address, display } = visitLabels(visit);
+  return <View style={styles.place}>
+    <View style={styles.row}>
+      <Icon name="pin" size={18} />
+      <Text style={[type.label, styles.flex]}>{!name && address ? 'Store address · ' : ''}{display}</Text>
+    </View>
+    {!!name && <Text style={type.body}>Store address · {address || 'Not recorded'}</Text>}
   </View>;
 }
 
 function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile; employeeUid: string; day: string; visible: boolean }) {
+  const media = useMemo(() => createVisitMedia(profile), [profile]);
+  useEffect(() => () => media.clear(), [media]);
   const [visits, setVisits] = useState<StoreVisit[]>([]);
   const [count, setCount] = useState(pageSize);
   const [current, setCurrent] = useState(false);
@@ -216,13 +216,13 @@ function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile
   const [selected, setSelected] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) { setCurrent(false); return; }
     setCurrent(false);
     setError(false);
     return watchVisits(profile, employeeUid, day, count, (records, confirmed) => {
       setVisits(records);
       setCurrent(confirmed);
-    }, () => { setVisits([]); setError(true); });
+    }, () => { media.clear(); setVisits([]); setError(true); });
   }, [profile, employeeUid, day, count, visible, retry]);
   return <>
     <Text style={type.heading}>{profile.role === 'admin' ? 'Company visit history' : 'My visit history'}</Text>
@@ -240,7 +240,7 @@ function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile
         </View>
       </View>
       {profile.role === 'admin' && <Text style={type.label}>{visit.employeeName || 'Employee'} · {visit.employeeId || visit.employeeUid}</Text>}
-      <Text style={type.body}>{visit.address}</Text>
+      <VisitPlace visit={visit} />
       <View style={styles.row}>
         <Icon name="photo" size={18} color={colors.muted} />
         <Text style={[type.caption, styles.flex]}>{visit.photoTypes.length} {visit.photoTypes.length === 1 ? 'photo' : 'photos'}</Text>
@@ -253,11 +253,8 @@ function VisitHistory({ profile, employeeUid, day, visible }: { profile: Profile
         {!!visit.notes && <Text style={type.body}>{visit.notes}</Text>}
         {!!visit.department && <Detail label="Department" value={visit.department} />}
         {!!visit.designation && <Detail label="Designation" value={visit.designation} />}
-        <Detail label="GPS" value={`${visit.location.latitude.toFixed(5)}, ${visit.location.longitude.toFixed(5)}`} />
-        <Detail label="Accuracy" value={`±${Math.round(visit.location.accuracy)} m`} />
-        {visible && !!visit.photoTypes.length && <View style={styles.gallery}>
-          {visit.photoTypes.map((_, index) => <VisitPhoto key={index} profile={profile} visitId={visit.id} index={index} />)}
-        </View>}
+        {visible && current && <VisitLocationDetails visit={visit} timestamp={visitTime.format(visit.createdAt.toDate())} />}
+        {visible && current && !!visit.photoTypes.length && <VisitGallery visit={visit} media={media} />}
       </>}
     </Card>)}
     {visits.length === count && <Action secondary label="Load more visits" onPress={() => setCount(value => value + pageSize)} />}
@@ -305,6 +302,7 @@ export default function StoreVisits({ profile, visible, confirmedShift }: VisitP
 }
 
 const styles = StyleSheet.create({
+  place: { gap: space.xs },
   content: { gap: space.lg },
   hidden: { display: 'none' },
   flex: { flex: 1 },
