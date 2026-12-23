@@ -15,11 +15,12 @@ import { colors, radius, space, type } from '../ui/theme';
 import { Icon } from '../ui/controls';
 import { Avatar, Progress, Tool } from './ChatControls';
 
-export default function ChatConversation({ profile, room, name, receipt, onBack, onMembers }: {
+export default function ChatConversation({ profile, room, name, receipt, keyboardOpen, onBack, onMembers }: {
   profile: Profile;
   room: ChatRoom;
   name: string;
   receipt?: ChatReceipt;
+  keyboardOpen: boolean;
   onBack: () => void;
   onMembers: () => void;
 }) {
@@ -35,11 +36,13 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
   const attachmentRef = useRef<LocalChatAttachment | null>(null);
   const [recording, setRecording] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'send' | 'other' | null>(null);
+  const busy = operation !== null;
   const [feedback, setFeedback] = useState('');
   const [readPositions, setReadPositions] = useState<Record<string, number>>({});
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [atNewest, setAtNewest] = useState(true);
+  const timeline = useRef<FlatList<ChatMessage>>(null);
   const attemptedRead = useRef(0);
   const guard = useRef(false);
   const roomId = room.id;
@@ -97,14 +100,14 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
     void confirmPrivateReads(profile, room, receipt).catch(() => {});
   }, [profile, roomId, kind, canMarkRead, foreground, atNewest, receipt, ownRead]);
 
-  async function perform(operation: () => Promise<void>) {
+  async function perform(task: () => Promise<void>, action: 'send' | 'other' = 'other') {
     if (guard.current) return;
     guard.current = true;
-    setBusy(true);
+    setOperation(action);
     setFeedback('');
-    try { await operation(); }
+    try { await task(); }
     catch (failure) { setFeedback(chatError(failure)); }
-    finally { setBusy(false); guard.current = false; }
+    finally { setOperation(null); guard.current = false; }
   }
 
   function send() {
@@ -112,11 +115,15 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
       setProgress(0);
       const message = pending ?? await queueChatMessage(profile, room, draft, attachment ?? undefined);
       setPending(message);
-      setDraft('');
-      selectAttachment(null);
+      if (!pending) {
+        // Keep the native editor focused. Preserve any typing during the local save.
+        setDraft(value => value.startsWith(draft) ? value.slice(draft.length) : value);
+        selectAttachment(null);
+      }
       await sendChatMessage(profile, room, message, setProgress);
       setPending(null);
-    });
+      timeline.current?.scrollToOffset({ offset: 0, animated: false });
+    }, 'send');
   }
 
   function selectAttachment(next: LocalChatAttachment | null) {
@@ -132,7 +139,7 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
         if (selected) selectAttachment(selected);
       });
     }
-    Alert.alert('Attach a photo', 'Photos are optimized under 500 KB. Tap the preview to check text before sending. Crop or retake if unclear.', [
+    Alert.alert('Attach a photo', undefined, [
       { text: 'Crop from gallery', onPress: () => pick(false, true) },
       { text: 'Camera', onPress: () => pick(true) },
       { text: 'Gallery', onPress: () => pick(false) },
@@ -159,17 +166,17 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
 
   const unread = unreadMessages(receipt);
   return <View style={styles.screen}>
-    <View style={local.header}>
+    <View style={[local.header, keyboardOpen && local.compact]}>
       <View style={styles.line}>
         <Tool title="Back" onPress={onBack} />
         <Avatar name={name} group={kind === 'group'} />
         <View style={styles.grow}>
-          <Text accessibilityRole="header" style={styles.title} numberOfLines={2}>{name}</Text>
+          <Text accessibilityRole="header" style={styles.title} numberOfLines={keyboardOpen ? 1 : 2}>{name}</Text>
           <Text style={styles.muted}>{room.kind === 'group' ? `${room.memberUids.length} members` : 'Private chat'}</Text>
         </View>
         {room.kind === 'group' && <Tool title="Members & settings" icon="team" compact onPress={onMembers} />}
       </View>
-      {room.kind === 'group' && !!room.description && <Text style={styles.muted} numberOfLines={2}>{room.description}</Text>}
+      {!keyboardOpen && room.kind === 'group' && !!room.description && <Text style={styles.muted} numberOfLines={2}>{room.description}</Text>}
       {!!unread && <View style={styles.row}>
         <Text style={styles.badge}>{unread} unread</Text>
         <Tool title="Mark as read" disabled={!canMarkRead || busy}
@@ -184,8 +191,9 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
       <Tool title="Retry messages" onPress={() => setRetry(value => value + 1)} />
     </View> : <>
       {!current && <Text style={[styles.muted, local.connection]}>{records ? 'Reconnecting to chat…' : 'Loading messages…'}</Text>}
-      <FlatList style={local.timeline} inverted data={records ?? []} keyExtractor={message => message.id}
+      <FlatList ref={timeline} style={local.timeline} inverted data={records ?? []} keyExtractor={message => message.id}
         keyboardShouldPersistTaps="handled" contentContainerStyle={local.messageList} initialNumToRender={5} windowSize={5}
+        onLayout={() => { if (atNewest) timeline.current?.scrollToOffset({ offset: 0, animated: false }); }}
         onScroll={event => setAtNewest(event.nativeEvent.contentOffset.y < 32)} scrollEventThrottle={100}
         ListEmptyComponent={current ? <Text style={[styles.muted, local.empty]}>No messages yet.</Text> : undefined}
         ListFooterComponent={records?.length === count ? <Tool title="Load older messages" disabled={!current}
@@ -208,20 +216,18 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
         </View>}
       />
     </>}
-    <View style={local.composer}>
+    <View style={[local.composer, keyboardOpen && local.compact]}>
       {archived && <Text style={styles.muted}>This group is archived.</Text>}
       {!!feedback && <Text style={styles.error} accessibilityLiveRegion="polite">{feedback}</Text>}
       {!outboxLoaded && !feedback && <Text style={styles.muted}>Restoring saved message…</Text>}
-      {pending ? <>
+      {pending && operation !== 'send' ? <>
         {!!pending.text && <Text style={styles.text} numberOfLines={3}>{pending.text}</Text>}
         {pending.attachment?.kind === 'photo' && <>
           <AttachmentPreview attachment={pending.attachment} />
           {pending.attachment.uri.endsWith('.img') && <Text style={styles.error}>Photo could not be optimized. Reopen chat or discard this retry and choose a closer crop.</Text>}
         </>}
         {pending.attachment?.kind === 'voice' && <Text style={styles.text}>Voice message attached</Text>}
-        <Text accessibilityLiveRegion="polite" style={styles.muted}>{!busy ? 'Confirmation pending. Retry this message when connected.'
-          : pending.attachment && progress < 1 ? `Uploading… ${Math.floor(progress * 100)}%` : 'Confirming message…'}</Text>
-        {busy && !!pending.attachment && <Progress label="Upload progress" value={progress} />}
+        <Text accessibilityLiveRegion="polite" style={styles.muted}>Confirmation pending. Retry this message when connected.</Text>
         <View style={styles.row}>
           <Tool filled title="Retry send" disabled={busy || archived || listError || !current} onPress={send} />
           <Tool danger title="Discard retry" disabled={busy} onPress={() => discard(pending)} />
@@ -230,6 +236,12 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
         selectAttachment(file);
         setRecording(false);
       }} /> : <>
+        {pending && <>
+          <Text accessibilityLiveRegion="polite" style={styles.muted}>
+            {pending.attachment && progress < 1 ? `Uploading… ${Math.floor(progress * 100)}%` : 'Confirming message…'}
+          </Text>
+          {!!pending.attachment && <Progress label="Upload progress" value={progress} />}
+        </>}
         {attachment && <View style={styles.row}>
           <AttachmentPreview key={attachment.uri} attachment={attachment} />
           <Tool danger title="Remove attachment" disabled={busy} onPress={() => selectAttachment(null)} />
@@ -242,7 +254,7 @@ export default function ChatConversation({ profile, room, name, receipt, onBack,
           }} />
           <TextInput accessibilityLabel="Message" placeholder="Message" placeholderTextColor={colors.muted} selectionColor={colors.primary} multiline
             value={draft} maxLength={chatLimits.message} onChangeText={setDraft}
-            style={[styles.input, local.entry]} editable={!busy && outboxLoaded} />
+            style={[styles.input, local.entry]} editable={outboxLoaded} submitBehavior="newline" scrollEnabled />
           <Tool compact filled icon="arrow" title={busy ? 'Sending…' : 'Send'} disabled={busy || !outboxLoaded || (!attachment && !draft.trim())} onPress={send} />
         </View>
       </>)}
@@ -266,6 +278,7 @@ const local = StyleSheet.create({
   time: { ...type.caption, fontSize: 12 },
   read: { color: colors.green, fontWeight: '700' },
   composer: { padding: space.md, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.card, gap: space.sm },
+  compact: { paddingVertical: space.xs, gap: space.xs },
   composeRow: { flexDirection: 'row', alignItems: 'flex-end', gap: space.xs },
   entry: { flex: 1, maxHeight: 100 },
 });

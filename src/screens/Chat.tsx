@@ -62,7 +62,9 @@ function RoomCard({ profile, room, name, unread, onOpen, onSettings }: {
   </View>;
 }
 
-export default function Chat({ profile, initialRoom }: { profile: Profile; initialRoom?: { kind: 'group' | 'private'; id: string } }) {
+export default function Chat({ profile, initialRoom, keyboardOpen }: {
+  profile: Profile; initialRoom?: { kind: 'group' | 'private'; id: string }; keyboardOpen: boolean;
+}) {
   const [groups, setGroups] = useState<ChatGroup[] | null>(null);
   const [privateChats, setPrivateChats] = useState<PrivateChat[] | null>(null);
   const [receipts, setReceipts] = useState<Record<string, ChatReceipt>>({});
@@ -141,7 +143,7 @@ export default function Chat({ profile, initialRoom }: { profile: Profile; initi
       {admin && <Action label="Group settings" disabled={!!action} onPress={() => setRoute({ kind: 'group', id: selected.id, settings: true })} />}
       {!!(action || feedback) && <Text accessibilityLiveRegion="polite" style={styles.text}>{action || feedback}</Text>}
     </View>;
-    return <ChatConversation key={chatRoomKey(selected)} profile={profile} room={selected} name={roomName(selected)}
+    return <ChatConversation key={chatRoomKey(selected)} profile={profile} room={selected} name={roomName(selected)} keyboardOpen={keyboardOpen}
       receipt={receipts[chatRoomKey(selected)]} onBack={() => setRoute(null)}
       onMembers={() => setRoute({ kind: 'group', id: selected.id, settings: true })} />;
   }

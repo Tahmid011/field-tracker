@@ -19,6 +19,7 @@ import LiveTracking from './LiveTracking';
 import StoreVisits from './StoreVisits';
 import Notices from './Notices';
 import Chat from './Chat';
+import { useChatKeyboard } from './useChatKeyboard';
 import Notifications from './Notifications';
 import EmployeeExpenses from './EmployeeExpenses';
 import CompanyExpenses from './CompanyExpenses';
@@ -70,6 +71,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tracking = useForegroundTracking(profile);
   const [tab, setTab] = useState<Tab>('Home');
+  const keyboard = useChatKeyboard(tab === 'Chat' || (!admin && tab === 'Expenses'));
   const [employee, setEmployee] = useState('');
   const [alertTarget, setAlertTarget] = useState<Banner>();
   const [banner, setBanner] = useState<Banner>();
@@ -152,7 +154,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
     }
   }
 
-  return <View style={styles.screen}>
+  return <View onLayout={keyboard.onLayout} style={[styles.screen, keyboard.overlap > 0 && { paddingBottom: keyboard.overlap }]}>
     <Header profile={profile} unread={notificationFeed.unread + returnUnread} navigate={navigate}
       settings={!admin && <Sharing tracking={tracking} compact />}
       signOut={() => { tracking.stop(); logout(); }} />
@@ -186,7 +188,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       </View>
       <Icon name="arrow" size={18} />
     </Pressable>}
-    {tab === 'Chat' && <Chat profile={profile} initialRoom={target && target.kind !== 'notice'
+    {tab === 'Chat' && <Chat profile={profile} keyboardOpen={keyboard.open} initialRoom={target && target.kind !== 'notice'
       ? { kind: target.kind, id: target.roomId } : undefined} />}
     <ScrollView ref={scroll} style={[styles.main, tab === 'Chat' && styles.hidden]}
       contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -198,7 +200,7 @@ export default function DemoApp({ profile, logout }: { profile: Profile; logout:
       {renderTabContent()}
       <StoreVisits profile={profile} visible={tab === 'Visits'} confirmedShift={tracking.confirmedShift} />
     </ScrollView>
-    <BottomTabs admin={admin} tab={tab} navigate={navigate} unread={noticeFeed.unread ?? 0} />
+    {!keyboard.open && <BottomTabs admin={admin} tab={tab} navigate={navigate} unread={noticeFeed.unread ?? 0} />}
   </View>;
 }
 
