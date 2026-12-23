@@ -4,6 +4,8 @@ const logger = require('firebase-functions/logger');
 const { createHash } = require('node:crypto');
 const { activeSession } = require('./policy');
 const { visitPhotoNames } = require('./visitPhotoNames');
+const { thumbnailPath, decodeThumbnail } = require('./visitThumbnails');
+const actions = ['upload', 'recoverUpload', 'submit', 'photo', 'thumbnail'];
 
 // Existing receipts and downloads can still reference the former 5 MiB limit.
 const uploadLimit = 500_000;
@@ -42,7 +44,7 @@ async function storeVisit({ auth, db, storage, request }) {
     return await handleVisit({ auth, db, storage, request, trace: next => { operation = next; } });
   } catch (error) {
     logger.warn('Store visit request failed', {
-      action: ['upload', 'recoverUpload', 'submit', 'photo'].includes(action) ? action : 'unknown',
+      action: actions.includes(action) ? action : 'unknown',
       path: typeof visitId === 'string' && visitIdentifier.test(visitId) ? `visits/${visitId}` : undefined,
       operation, code: error.code ?? 'internal',
     });
@@ -60,7 +62,7 @@ async function handleVisit({ auth, db, storage, request, trace }) {
 
   const input = request.data;
   if (!input || typeof input.visitId !== 'string' || !visitIdentifier.test(input.visitId) ||
-      !['upload', 'recoverUpload', 'submit', 'photo'].includes(input.action)) {
+      !actions.includes(input.action)) {
     throw new HttpsError('invalid-argument', 'Invalid visit request.');
   }
   const profileRef = db.doc(`users/${uid}`);
@@ -78,7 +80,7 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   const photoFile = (employeeUid, index, key) => storage.bucket().file(photoPrefix(employeeUid, index) + key);
   const validIndex = Number.isInteger(input.index) && input.index >= 0 && input.index < maxPhotos;
 
-  if (input.action === 'photo') {
+  if (input.action === 'photo' || input.action === 'thumbnail') {
     function authorizePhoto(member) {
       if (!visit || visit.companyId !== companyId || !activeSession(member, request.auth.token) ||
           member.companyId !== companyId || !(member.role === 'admin' || visit.employeeUid === uid)) {
@@ -87,7 +89,17 @@ async function handleVisit({ auth, db, storage, request, trace }) {
     }
     authorizePhoto(profile);
     if (!validIndex || input.index >= visit.photoTypes.length) throw new HttpsError('not-found', 'Photo not found.');
-    const [bytes] = await photoFile(visit.employeeUid, input.index, visit.photoKeys[input.index]).download();
+    const parent = photoFile(visit.employeeUid, input.index, visit.photoKeys[input.index]);
+    if (input.action === 'thumbnail') {
+      const path = thumbnailPath(parent.name);
+      if (visit.photoThumbnails?.[input.index] !== true || !path || !(await parent.exists())[0]) {
+        throw new HttpsError('not-found', 'Preview unavailable.');
+      }
+      const [bytes] = await storage.bucket().file(path).download();
+      authorizePhoto((await profileRef.get()).data());
+      return { image: bytes.toString('base64'), contentType: 'image/jpeg' };
+    }
+    const [bytes] = await parent.download();
     authorizePhoto((await profileRef.get()).data());
     const filename = visit.photoFilenames?.[input.index] ??
       visitPhotoNames(input.visitId, visit, visit.createdAt.toDate())[input.index];
@@ -117,7 +129,9 @@ async function handleVisit({ auth, db, storage, request, trace }) {
     const [metadata] = await file.getMetadata();
     const matches = photoIdentifier.test(key) && metadata.metadata?.shiftId === shiftId &&
       Object.hasOwn(imageTypes, metadata.contentType) && Number(metadata.size) > 0 && Number(metadata.size) <= maxPhotoBytes;
-    return { saved: false, photoKey: matches ? key : null };
+    const complete = matches && (metadata.metadata.thumbnail !== 'v1' ||
+      (await storage.bucket().file(thumbnailPath(file.name)).exists())[0]);
+    return { saved: false, photoKey: complete ? key : null };
   }
 
   if (input.action === 'upload') {
@@ -131,23 +145,31 @@ async function handleVisit({ auth, db, storage, request, trace }) {
     if (!contentType || bytes.length >= uploadLimit) {
       throw new HttpsError('invalid-argument', 'Choose a JPEG or PNG photo under 500 KB.');
     }
+    const thumbnail = input.thumbnail === undefined ? null : decodeThumbnail(input.thumbnail);
     const [state, shift] = await db.getAll(stateRef, shiftRef);
     assertOpenShift(state.data(), shift.data(), uid, companyId, shiftId);
     // The emulator may ignore object-generation preconditions. Distinct bytes
     // use distinct paths, so a retry cannot replace a referenced photo.
     const photoKey = createHash('sha256').update(bytes).digest('hex');
     const file = photoFile(uid, input.index, photoKey);
+    async function createOnce(target, body, type, metadata) {
+      try {
+        await target.save(body, {
+          resumable: false,
+          preconditionOpts: { ifGenerationMatch: 0 },
+          metadata: { contentType: type, cacheControl: 'private, no-store', metadata },
+        });
+      } catch (error) {
+        if (Number(error.code) !== 412) throw error;
+        const [existing] = await target.getMetadata();
+        if (existing.metadata?.shiftId !== shiftId) throw new HttpsError('failed-precondition', 'Photo belongs to another shift.');
+      }
+    }
     trace('write photo to Storage');
-    try {
-      await file.save(bytes, {
-        resumable: false,
-        preconditionOpts: { ifGenerationMatch: 0 },
-        metadata: { contentType, cacheControl: 'private, no-store', metadata: { shiftId } },
-      });
-    } catch (error) {
-      if (Number(error.code) !== 412) throw error;
-      const [metadata] = await file.getMetadata();
-      if (metadata.metadata?.shiftId !== shiftId) throw new HttpsError('failed-precondition', 'Photo belongs to another shift.');
+    await createOnce(file, bytes, contentType, thumbnail ? { shiftId, thumbnail: 'v1' } : { shiftId });
+    if (thumbnail) {
+      trace('write private visit thumbnail');
+      await createOnce(storage.bucket().file(thumbnailPath(file.name)), thumbnail, 'image/jpeg', { shiftId });
     }
     return { saved: false, photoKey };
   }
@@ -156,6 +178,12 @@ async function handleVisit({ auth, db, storage, request, trace }) {
   const storeName = text(input.storeName, 120, true);
   const address = text(input.address, 240, true);
   const notes = text(input.notes, 1000, false);
+  // Optional, client-supplied display text. Never use it as GPS evidence.
+  if (input.placeName !== undefined && (typeof input.placeName !== 'string' ||
+      input.placeName.length > 160 || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(input.placeName))) {
+    throw new HttpsError('invalid-argument', 'Invalid visit place name.');
+  }
+  const placeName = input.placeName?.trim().replace(/\s+/gu, ' ');
   const { photoKeys, location } = input;
   const { latitude, longitude, accuracy } = location ?? {};
   if (!Array.isArray(photoKeys) || photoKeys.length < 1 || photoKeys.length > maxPhotos ||
@@ -165,11 +193,17 @@ async function handleVisit({ auth, db, storage, request, trace }) {
     throw new HttpsError('invalid-argument', 'A valid GPS fix within 100 m and one to four photos are required.');
   }
   trace('verify uploaded photo metadata');
+  const photoThumbnails = photoKeys.map(() => false);
   const photoTypes = await Promise.all(photoKeys.map(async (key, index) => {
     try {
-      const [metadata] = await photoFile(uid, index, key).getMetadata();
+      const file = photoFile(uid, index, key);
+      const [metadata] = await file.getMetadata();
       if (metadata.metadata?.shiftId === shiftId && Object.hasOwn(imageTypes, metadata.contentType) &&
-          Number(metadata.size) > 0 && Number(metadata.size) <= maxPhotoBytes) return metadata.contentType;
+          Number(metadata.size) > 0 && Number(metadata.size) <= maxPhotoBytes) {
+        photoThumbnails[index] = metadata.metadata.thumbnail === 'v1' &&
+          (await storage.bucket().file(thumbnailPath(file.name)).exists())[0];
+        return metadata.contentType;
+      }
     } catch (error) {
       if (Number(error.code) !== 404) throw error;
     }
@@ -191,7 +225,8 @@ async function handleVisit({ auth, db, storage, request, trace }) {
       companyId, employeeUid: uid, shiftId,
       employeeId: member.employeeId ?? null, employeeName: member.displayName ?? null,
       department: member.department ?? null, designation: member.designation ?? null,
-      storeName, address, notes, location: { latitude, longitude, accuracy }, photoTypes, photoKeys,
+      storeName, address, notes, location: { latitude, longitude, accuracy }, photoTypes, photoKeys, photoThumbnails,
+      ...(placeName && { placeName }),
       createdAt: FieldValue.serverTimestamp(),
     };
     // Firestore's transaction read time is available before the commit timestamp.

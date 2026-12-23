@@ -2,6 +2,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onObjectDeleted, onObjectArchived } = require('firebase-functions/v2/storage');
 const { randomBytes } = require('node:crypto');
 const { activeSession, isAdmin, canManage } = require('./policy');
 initializeApp();
@@ -61,6 +62,18 @@ exports.recordAttendance = onCall({ region: 'us-central1', maxInstances: 10 }, r
   const { recordAttendance } = require('./attendance');
   return recordAttendance({ auth, db: getFirestore(), request });
 });
+
+async function cleanVisitPreview({ data }) {
+  const { thumbnailPath, removeVisitThumbnail } = require('./visitThumbnails');
+  if (!thumbnailPath(data.name)) return;
+  if (process.env.FUNCTIONS_EMULATOR === 'true' && !process.env.FIREBASE_STORAGE_EMULATOR_HOST) {
+    throw new Error('Storage emulator required.');
+  }
+  const bucket = require('firebase-admin/storage').getStorage().bucket();
+  if (bucket.name === data.bucket) await removeVisitThumbnail(bucket, data.name);
+}
+exports.deleteVisitPreview = onObjectDeleted({ retry: true }, cleanVisitPreview);
+exports.archiveVisitPreview = onObjectArchived({ retry: true }, cleanVisitPreview);
 
 exports.storeVisit = onCall({ region: 'us-central1', maxInstances: 10, timeoutSeconds: 60 }, request => {
   if (process.env.FUNCTIONS_EMULATOR === 'true' &&
