@@ -4,7 +4,7 @@ import type { Profile } from '../types/account';
 import type { ExpenseFilter } from '../types/expense';
 import { attendanceDay, watchAttendanceEmployees } from '../services/attendance';
 import { offsetDay } from '../services/attendanceReport';
-import { exportable, validDay } from '../services/expenseReport';
+import { departmentLabel, exportable } from '../services/expenseReport';
 import { exportExpenses } from '../services/exportExpenses';
 import { exportError } from '../services/exportAttendance';
 import { Action, Card, Feedback, Field, FilterChip } from '../ui/controls';
@@ -51,6 +51,11 @@ function Report({ profile, filter }: { profile: Profile; filter: ExpenseFilter }
 }
 
 export default function CompanyExpenses({ profile }: { profile: Profile }) {
+  if (!profile.active || profile.role !== 'admin' || !profile.companyId) return null;
+  return <Dashboard key={JSON.stringify([profile.companyId, profile.uid])} profile={profile} />;
+}
+
+function Dashboard({ profile }: { profile: Profile }) {
   const today = attendanceDay();
   const [filter, setFilter] = useState<ExpenseFilter>({ start: today, end: today, category: '', employeeUid: '' });
   const [applied, setApplied] = useState(filter);
@@ -59,22 +64,32 @@ export default function CompanyExpenses({ profile }: { profile: Profile }) {
   const [picking, setPicking] = useState(false);
   const [search, setSearch] = useState('');
   const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [rosterNeeded, setRosterNeeded] = useState(false);
   useEffect(() => {
-    if (!profile.active || profile.role !== 'admin') return;
+    if (!rosterNeeded) return;
     return watchAttendanceEmployees(profile.companyId, (people, current) => {
       if (current) { setEmployees(people); setFailed(false); }
     }, () => setFailed(true));
-  }, [profile]);
-  if (!profile.active || profile.role !== 'admin') return null;
+  }, [profile, rosterNeeded]);
   const update = (values: Partial<ExpenseFilter>) => setFilter({ ...filter, ...values });
   const selected = employees.find(p => p.uid === filter.employeeUid);
   const matches = employees.filter(p => [p.displayName, p.employeeId, p.email].some(value =>
     value?.toLowerCase().includes(search.trim().toLowerCase())));
-  const valid = validDay(filter.start, today) && validDay(filter.end, today) && filter.start <= filter.end;
+  const departments = [...new Set(employees.map(person => person.department || '').filter(Boolean))]
+    .filter(name => name.toLowerCase().includes((filter.department || '').trim().toLowerCase())).sort();
+  const valid = exportable(filter, today);
   const changed = picking || filter !== applied;
   return <>
-    <Feedback>Submitted amounts only. FieldTrack does not track approvals or reimbursements.</Feedback>
-    <Card>
+    {!editing ? <Card>
+      <Text style={type.label}>{applied.start === applied.end ? applied.start : applied.start + ' – ' + applied.end} · Dhaka</Text>
+      <Text style={type.body}>{[applied.employeeUid ? selected?.displayName || applied.employeeUid : 'All employees',
+        departmentLabel(applied.department), applied.category || 'All categories'].join(' · ')}</Text>
+      <View style={row}>
+        <FilterChip label="Filters" selected={false} onPress={() => { setRosterNeeded(true); setEditing(true); }} />
+        <FilterChip label="Refresh" selected={false} onPress={() => setRefresh(n => n + 1)} />
+      </View>
+    </Card> : <Card>
       <Text style={type.heading}>Expense dates · Asia/Dhaka</Text>
       <View style={row}>{[1, 7, 30, 90].map(n => {
         const start = offsetDay(today, 1 - n);
@@ -83,7 +98,7 @@ export default function CompanyExpenses({ profile }: { profile: Profile }) {
       })}</View>
       <Field label="From" icon="calendar" maxLength={10} placeholder="YYYY-MM-DD" value={filter.start} onChangeText={start => update({ start })} />
       <Field label="Through" icon="calendar" maxLength={10} placeholder="YYYY-MM-DD" value={filter.end} onChangeText={end => update({ end })} />
-      {!valid && <Feedback tone="error">Enter valid dates in order through today.</Feedback>}
+      {!valid && <Feedback tone="error">{'Use dates from ' + offsetDay(today, -89) + ' through ' + today + ', in order.'}</Feedback>}
       <Text style={type.label}>Employees</Text>
       <View style={row}>
         <FilterChip label="All employees" selected={!picking && !filter.employeeUid} onPress={() => { update({ employeeUid: '' }); setPicking(false); }} />
@@ -98,17 +113,34 @@ export default function CompanyExpenses({ profile }: { profile: Profile }) {
         {matches.length > 6 && <Text style={type.caption}>Refine your search to see more matches.</Text>}
         {!matches.length && <Feedback>No matching employees loaded.</Feedback>}
       </> : selected && <Text style={type.link}>{selected.displayName} · {selected.employeeId || selected.email}</Text>}
+      <Text style={type.label}>Department at submission</Text>
+      <View style={row}>
+        <FilterChip label="All departments" selected={filter.department === undefined}
+          onPress={() => update({ department: undefined })} />
+        <FilterChip label="Unspecified" selected={filter.department === ''} onPress={() => update({ department: '' })} />
+      </View>
+      <Field label="Find or enter exact department" icon="search" placeholder="Including former departments"
+        value={filter.department || ''} onChangeText={department => update({ department: department || undefined })} />
+      <View style={row}>{departments.slice(0, 6).map(name =>
+        <FilterChip key={name} label={name} selected={filter.department === name} onPress={() => update({ department: name })} />
+      )}</View>
       <Text style={type.label}>Category</Text>
       <View style={row}>
         <FilterChip label="All categories" selected={!filter.category} onPress={() => update({ category: '' })} />
         <CategoryChips selected={filter.category} choose={category => update({ category })} />
       </View>
       <Action label={changed ? 'Apply filters' : 'Refresh expenses'} disabled={!valid || picking || (!!filter.employeeUid && !selected)}
-        onPress={() => { setApplied(filter); setRefresh(n => n + 1); }} />
-    </Card>
-    {!changed && <React.Fragment key={refresh}>
-      <Report profile={profile} filter={applied} />
-      <ExpenseList profile={profile} filter={applied} />
-    </React.Fragment>}
+        onPress={() => {
+          const next = { ...filter, department: filter.department?.trim() };
+          setFilter(next); setApplied(next); setRefresh(n => n + 1); setEditing(false);
+        }} />
+      <Action secondary label="Cancel" onPress={() => { setFilter(applied); setPicking(false); setEditing(false); }} />
+    </Card>}
+    {!changed && <>
+      <Text style={type.caption}>Submitted expenses only. Approval and reimbursement are not tracked.</Text>
+      <ExpenseList key={refresh} profile={profile} filter={applied}>
+        <Report profile={profile} filter={applied} />
+      </ExpenseList>
+    </>}
   </>;
 }

@@ -1,19 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Keyboard, Text, View } from 'react-native';
 import type { Profile } from '../types/account';
-import type { Category, Expense, ExpenseRequest } from '../types/expense';
+import type { Expense, ExpenseRequest } from '../types/expense';
 import { attendanceDay } from '../services/attendance';
-import { decimal, poisha, taka, validDay } from '../services/expenseReport';
+import { taka, validDay } from '../services/expenseReport';
+import { blankExpense, buildExpense, editExpense, reviewPending } from '../services/expenseForm';
 import { expenseRequest, pendingExpense, sendExpense, todayTotal } from '../services/expenses';
 import { Action, Card, Feedback, Field, FilterChip } from '../ui/controls';
 import { colors, type } from '../ui/theme';
-import ExpenseList, { CategoryChips, offline, row } from './ExpenseList';
-
-const blank = (day: string) => ({ day, title: '', description: '', merchant: '', amount: '', category: 'Transportation' as Category });
-function draft(item: Expense | ExpenseRequest) {
-  const { day, title, description, merchant, category } = item;
-  return { day, title, description, merchant, category, amount: decimal(item.amountPoisha) };
-}
+import ExpenseList, { offline, row } from './ExpenseList';
+import ExpenseFormFields from './ExpenseFormFields';
 
 export default function EmployeeExpenses({ profile, toTop }: { profile: Profile; toTop: () => void }) {
   const today = attendanceDay();
@@ -21,10 +17,11 @@ export default function EmployeeExpenses({ profile, toTop }: { profile: Profile;
   const [selected, setSelected] = useState(today);
   const [refresh, setRefresh] = useState(0);
   const [total, setTotal] = useState<number | null>();
-  const [form, setForm] = useState(() => blank(today));
+  const [form, setForm] = useState(() => blankExpense(today));
   const [original, setOriginal] = useState<Expense>();
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState<ExpenseRequest | null>();
+  const [reviewing, setReviewing] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,46 +38,59 @@ export default function EmployeeExpenses({ profile, toTop }: { profile: Profile;
   }, [profile, today, refresh]);
 
   useEffect(() => {
+    if (reviewing) return;
     let live = true;
     setLoadError(false);
     void pendingExpense(profile).then(saved => {
       if (!live) return;
       setPending(saved);
-      if (saved) { setForm(draft(saved)); setEditing(true); }
+      if (saved) { setForm(editExpense(saved)); setReviewing(false); setEditing(true); }
     }, () => { if (live) setLoadError(true); });
     return () => { live = false; };
-  }, [profile, refresh]);
+  }, [profile, refresh, reviewing]);
 
   function open(item?: Expense) {
-    setForm(item ? draft(item) : blank(selected || today));
+    setForm(item ? editExpense(item) : blankExpense(selected || today));
     setOriginal(item); setEditing(true); setError(''); setSuccess(''); toTop();
   }
   function select(day: string) {
     setSelected(day); setInput(day || today); setRefresh(n => n + 1);
   }
   const correction = !!(original || pending?.version);
-  const locked = busy || !!pending;
+  const retry = !!pending && !reviewing;
+  const locked = busy || retry;
   async function submit() {
     if (sending.current) return;
-    const { day, amount, category, title, description, merchant } = form;
-    const amountPoisha = poisha(amount);
-    if (!pending && (!validDay(day, today) || !amountPoisha || !title.trim() || !description.trim())) {
-      setError('Enter a valid date through today, a positive amount up to ৳99,999,999.99 with at most two decimals, a title and a description.');
-      return;
+    Keyboard.dismiss();
+    let request = pending;
+    if (!request || reviewing) {
+      const result = buildExpense(form, today);
+      if ('error' in result) { setError(result.error); return; }
+      request = pending ? { ...result.fields, id: pending.id, requestId: pending.requestId, version: pending.version }
+        : expenseRequest(result.fields, original);
     }
-    const request = pending || expenseRequest({ day, amountPoisha, category, title, description, merchant }, original);
+    const { day } = request;
     sending.current = true; setBusy(true); setSuccess(''); setError('');
     try {
       await sendExpense(profile, request);
+      setReviewing(false);
       setSuccess((correction ? 'Correction recorded · ' : 'Expense submitted · ') + taka(request.amountPoisha));
       setPending(null); setEditing(false); setOriginal(undefined); select(day); toTop();
     } catch (e) {
-      const code = (e as { code?: string }).code;
-      if (code === 'functions/aborted' || code === 'functions/already-exists') {
+      const { code, details } = e as { code?: string; details?: { reason?: string } };
+      setReviewing(false);
+      if (code === 'functions/failed-precondition' && details?.reason === 'expense-form-required' &&
+          !request.version && !request.details) {
+        setForm(reviewPending(request)); setReviewing(true); toTop();
+      } else if (code === 'functions/aborted' || code === 'functions/already-exists') {
         setPending(null); setEditing(false); setOriginal(undefined); select(day);
         setError('This record changed. Review its latest version before making another correction.');
       } else if (code === 'functions/invalid-argument') {
-        setPending(null); setError('The server rejected these fields. Check the date, amount and text.');
+        setPending(null);
+        if (request.version && !original) {
+          setEditing(false); select(day);
+          setError('Correction rejected. Reopen the saved expense to correct it.');
+        } else setError('The server rejected these fields. Check the dates, amount and category details.');
       } else {
         setPending(request);
         setError('Could not confirm submission. Reconnect with the same account and retry safely.');
@@ -104,23 +114,17 @@ export default function EmployeeExpenses({ profile, toTop }: { profile: Profile;
     {editing && <Card>
       <Text style={type.heading}>{correction ? 'Correct expense' : 'New expense'}</Text>
       {correction && <Feedback>Every correction keeps the original submission and all prior versions.</Feedback>}
-      {pending && <Feedback>Awaiting confirmation. Retry this exact submission before starting another.</Feedback>}
-      <Field label="Expense date · Dhaka" icon="calendar" value={form.day} placeholder="YYYY-MM-DD" maxLength={10}
-        editable={!locked} onChangeText={day => setForm({ ...form, day })} />
-      <Text style={type.label}>Category</Text>
-      <View style={row}><CategoryChips selected={form.category} disabled={locked} choose={category => setForm({ ...form, category })} /></View>
-      <Field label="Amount · BDT (৳)" value={form.amount} placeholder="0.00" keyboardType="decimal-pad"
-        editable={!locked} onChangeText={amount => setForm({ ...form, amount })} />
-      <Field label="Title / purpose" value={form.title} maxLength={120} editable={!locked} onChangeText={title => setForm({ ...form, title })} />
-      <Field label="Detailed description" value={form.description} multiline maxLength={1000} editable={!locked}
-        onChangeText={description => setForm({ ...form, description })} />
-      <Field label="Merchant / vendor (optional)" value={form.merchant} maxLength={120} editable={!locked}
-        onChangeText={merchant => setForm({ ...form, merchant })} />
+      {retry && <Feedback>Awaiting confirmation. Retry this exact submission before starting another.</Feedback>}
+      {reviewing && pending && <>
+        <Feedback>This older submission was never recorded. Review the category and complete the new fields before submitting.</Feedback>
+        <Text style={type.caption}>Original · {pending.category} · {pending.title}{pending.merchant && ' · ' + pending.merchant}</Text>
+      </>}
+      <ExpenseFormFields form={form} locked={locked} change={next => { setForm(next); setError(''); }} />
       {!!error && <Feedback tone="error">{error}</Feedback>}
       {busy && <Feedback tone="loading">Waiting for server confirmation…</Feedback>}
-      <Action label={pending ? 'Retry submission' : correction ? 'Submit correction' : 'Submit expense'}
+      <Action label={retry ? 'Retry submission' : correction ? 'Submit correction' : 'Submit expense'}
         disabled={busy} onPress={() => void submit()} />
-      {!locked && <Action secondary label="Cancel" onPress={() => { setEditing(false); setError(''); }} />}
+      {!locked && !pending && <Action secondary label="Cancel" onPress={() => { setEditing(false); setError(''); }} />}
     </Card>}
     <Card>
       <Text style={type.heading}>My expenses</Text>
