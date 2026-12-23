@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { areaLabel, circleError, maxZoneName, narrowZone, polygonError, zoneError } from '../services/zoneGeometry';
+import { areaLabel, circleError, maxZoneName, narrowZone, polygonError, preciseZoneWarningRadius, zoneError } from '../services/zoneGeometry';
 import { changeDrawing, type Drawing, type DrawingAction } from '../services/polygonDrawing';
 import { writeZone, ZoneConflict, type ZoneChange, type ZoneFeed } from '../services/zones';
 import type { Located } from '../services/trackingRoster';
@@ -12,13 +12,15 @@ import AssignmentManager from './AssignmentManager';
 import type { Profile } from '../types/account';
 import { watchZoneCounts } from '../services/zoneAssignments';
 
+const accuracyHint = 'Small or narrow zones may show GPS Unknown. With precise GPS, a 10 m accuracy estimate needs more than 25 m of clearance from the edge. Older reports need more space.';
+
 type Draft = {
   original?: Zone; name: string; active: boolean; center?: ZoneCenter; radius: string;
   polygon: boolean; drawing: Drawing;
 };
 type Props = {
   employees: Profile[];
-  feed: ZoneFeed; retry: () => void; focused?: ZoneFeed; paused: boolean;
+  feed: ZoneFeed; retry: () => void; focused?: ZoneFeed; paused: boolean; accuracyUid?: string;
   companyId: string; markers: Located[]; focusKey: string; styleURL: string; onSelect: (ids: string[]) => void;
 };
 
@@ -235,8 +237,8 @@ export default function ZoneMap({ companyId, employees, feed, retry, focused, pa
       {!drawing && <Field label="Radius in meters" value={draft.radius} keyboardType="number-pad" editable={!busy}
         onChangeText={radius => update({ radius })} />}
       {!drawing && circle && !preview && <Text style={type.error}>{circleError(circle)}</Text>}
-      {((!drawing && radiusMeters > 0 && radiusMeters <= 250) || (drawing && preview && narrowZone(preview))) &&
-        <Feedback>GPS uncertainty is at least 175 m. Small or narrow zones may show GPS Unknown even near the center. Consider a wider boundary.</Feedback>}
+      {((!drawing && radiusMeters > 0 && radiusMeters <= preciseZoneWarningRadius) || (drawing && preview && narrowZone(preview))) &&
+        <Feedback>{accuracyHint}</Feedback>}
       <View style={styles.row}>
         <FilterChip label="Active" selected={draft.active} disabled={busy} onPress={() => update({ active: true })} />
         <FilterChip label="Inactive" selected={!draft.active} disabled={busy} onPress={() => update({ active: false })} />
@@ -247,7 +249,7 @@ export default function ZoneMap({ companyId, employees, feed, retry, focused, pa
       <Action secondary label="Cancel" disabled={busy} onPress={reset} />
     </Card> : selected && <Card>
       <ZoneSummary zone={selected} />
-      {narrowZone(selected) && <Feedback>This zone may be too narrow to confirm entry with at least 175 m of GPS uncertainty.</Feedback>}
+      {narrowZone(selected) && <Feedback>{accuracyHint}</Feedback>}
       <AssignmentManager key={selected.id} zone={selected} employees={employees} count={assigned} />
       {countsFailed && <Feedback tone="error">Could not verify assignments. Reopen the zone to retry.</Feedback>}
       {!!assigned && <Feedback>Remove all assigned employees and save before deleting this zone. Inactive assignments also block deletion.</Feedback>}

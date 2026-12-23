@@ -126,7 +126,7 @@ async function reconcile(db, companyId, uid, liveVersion, precedingVersion) {
     // confirmation chain even if the two observed timestamps look plausible.
     const consecutive = precedingVersion === undefined || precedingVersion?.isEqual(old?.liveVersion);
     const previous = old && consecutive && { status: old.status, sampleAt: ms(old.sampleAt), fixAt: ms(old.fixAt),
-      validUntil: ms(old.validUntil) };
+      precisionMode: old.precisionMode, validUntil: ms(old.validUntil) };
     const now = Date.now();
     const decision = newSample && sampleAt >= changedAt && sampleAt >= ms(attendance.updateTime) &&
       sampleAt >= ms(user.updateTime)
@@ -140,7 +140,7 @@ async function reconcile(db, companyId, uid, liveVersion, precedingVersion) {
       memberVersion: user.updateTime, shiftVersion: attendance.updateTime, liveVersion: live.updateTime,
       sampleAt: newSample ? point.updatedAt : prior?.sampleAt ?? null,
       fixAt: newSample ? point.fixAt : prior?.fixAt ?? null,
-      validUntil: stamp(decision?.validUntil), pendingAt: stamp(decision?.pendingAt),
+      precisionMode: decision?.precisionMode ?? null, validUntil: stamp(decision?.validUntil), pendingAt: stamp(decision?.pendingAt),
       incidentId: old?.incidentId ?? null, confirmedAt: old?.confirmedAt ?? null,
       firstOutsideAt: old?.firstOutsideAt ?? null };
     if (status === 'OUTSIDE' && !next.incidentId) {

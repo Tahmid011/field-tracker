@@ -1,5 +1,47 @@
 # Admin Live Tracking on Samsung
 
+## Phase 3A-2 · Small work zones
+
+Check the [geofence margin and migration rules](GEOFENCING.md) before testing.
+With updated local rules, Functions and JavaScript, test a 50 m circle and a
+narrow polygon. A precise report with 10 m accuracy needs over 25.08 m of
+clearance. The map circle shows the reported 10 m. Verify GPS Unknown near
+edges, then check two reliable outside reports about five minutes apart
+before expecting an alert. An uncertain fix suspends sending and reminders.
+Check that a reliable return closes the same incident. The first updated
+report can temporarily replace an older confirmation with Pending Exit.
+
+## Phase 3A-1 · Live GPS precision
+
+Sharing requires a new explicit choice for this shift. Old background consent
+cannot restart a higher-precision task. Turn sharing on from Home or the profile
+settings, review the prompt and choose **Share this shift**. Background sharing
+still requires separate approval, location access and the Android notification.
+The active shift, company and consent must match before a fix can be sent.
+
+With Precise access the existing foreground and background subscriptions request
+High accuracy every 300,000 ms. Approximate or unclassified access uses Balanced.
+High accuracy can use more battery, especially indoors. No extra location request
+is made by the map. The latest report stores up to six decimal places, the
+device's original accuracy estimate in meters, the fix timestamp and a
+permissionAccuracy label. The label describes permission, not a measurement.
+The local Firestore rules must accept this optional field before testing writes.
+
+1. Use a test employee. Verify that cancelling the new sharing prompt leaves
+   sharing off, even if permissions were already granted.
+2. Check in and enable foreground sharing with Precise access. Open the employee
+   from admin **Live Tracking**. Compare report time, GPS fix time, age, accuracy
+   and coordinates. In **View on Map**, try **Fit accuracy circle**. The circle
+   shows reported uncertainty in meters and is separate from work zones.
+3. Repeat with Approximate access where permitted. Check the accuracy warning
+   and permission label. A precise permission grant cannot guarantee a good fix.
+4. Allow background sharing, verify the persistent notification and check for
+   roughly five-minute reports with the screen off. Android can delay delivery.
+   Compare battery use over similar shifts in the same signal conditions.
+5. Verify stale labeling after eight minutes without a fresh fix, and confirm
+   Stop Sharing and checkout remove the marker and circle. Legacy reports may
+   have rounded accuracy or lack the original fix timestamp.
+
 ## Phase 2C-2 · Admin monitoring and Zone Alerts
 
 Use the installed Samsung development client and existing USB Metro. Reload
@@ -127,7 +169,7 @@ Without a key, Map View explains the missing configuration. A client without nat
 
 ## Data and rendering
 
-List View opens by default. Both tabs use the same authorized employee and latest-location snapshots. Counts cover the roster. Search by name or ID, status filters and **Fit all locations** use matching employees. A confirmed active employee with an unexpired valid report younger than eight minutes can be Live. Marker colors now reflect geofence status. While reconnecting, previously confirmed points become Stale and missing points are Unknown. Admin access may need reverification. Offline employees and stopped sessions have no marker. GPS still targets five minutes, with three decimal places and at least 80 m reported uncertainty. Opening Map View requests no new fixes.
+List View opens by default. Both tabs use the same authorized employee and latest-location snapshots. Counts cover the roster. Search by name or ID, status filters and **Fit all locations** use matching employees. A confirmed active employee with an unexpired valid report younger than eight minutes can be Live. Marker colors reflect geofence status. While reconnecting, previously confirmed points become Stale and missing points are Unknown. Admin access may need reverification. Offline employees and stopped sessions have no marker. Opening Map View requests no new fixes.
 
 The [Geoapify vector style](https://www.geoapify.com/tutorial/maplibre-react-native-geoapify-map-tiles/) is `https://maps.geoapify.com/v1/styles/osm-bright/style.json?apiKey=…`. The provider receives viewport tile requests, which can reveal the area viewed. Names, employee IDs and GPS reports are handled locally for overlays. Only the explicit external Maps action sends the chosen point to another app. No geocoding, routing, history or per-employee provider requests are used.
 

@@ -139,6 +139,7 @@ export async function returnNoticeCases(t, { env, host, port, projectId }, servi
   await t.test('stale, suspended, resolved and changed evidence fail closed before trigger reconciliation', async () => {
     const invalid = [
       x => x.state.update({ validUntil: Timestamp.now() }),
+      x => x.state.update({ precisionMode: FieldValue.delete() }),
       x => x.state.update({ status: 'PENDING_EXIT' }),
       x => x.state.update({ status: 'UNKNOWN' }),
       x => x.state.update({ incidentId: 'another' }),

@@ -89,11 +89,27 @@ function clearance(zone, point) {
   return (inside ? 1 : -1) * nearest * earth * Math.cos(Math.abs(latitude) * rad + 300 / earth);
 }
 
+// Permission alone does not identify the rounding grid. Keep pre-tagged precise
+// clients separate from older clients so a rollout cannot join their evidence.
+function precisionMode(point) {
+  if (!point) return null;
+  if (point.coordinateDecimals === undefined && point.permissionAccuracy === undefined) return 'legacy';
+  if (point.permissionAccuracy !== 'precise') return null;
+  if (point.coordinateDecimals === undefined) return 'unmarked';
+  return point.coordinateDecimals === 6 ? 'precise6' : null;
+}
+
+function uncertaintyMeters(point) {
+  const mode = precisionMode(point);
+  if (!mode || !Number.isFinite(point.accuracy) || point.accuracy <= 0 || point.accuracy > 200) return null;
+  // Upper bounds on half the grid diagonal at the equator, plus 15 m drift.
+  return mode === 'precise6' ? point.accuracy + 0.08 + 15 : Math.max(80, point.accuracy) + 80 + 15;
+}
+
 function classify(zones, point) {
   if (!zones.length) return 'UNASSIGNED';
-  if (!valid(point) || !Number.isFinite(point.accuracy) || point.accuracy < 0 || point.accuracy > 200) return 'UNKNOWN';
-  // 0.001 degree publishing grid, half a cell diagonally plus drift/rounding allowance.
-  const margin = Math.max(80, point.accuracy) + 80 + 15;
+  const margin = uncertaintyMeters(point);
+  if (!valid(point) || margin === null) return 'UNKNOWN';
   let uncertain = false;
   for (const zone of zones) {
     if (!zone) { uncertain = true; continue; }
@@ -104,4 +120,4 @@ function classify(zones, point) {
   return uncertain ? 'UNKNOWN' : 'EXTERIOR';
 }
 
-module.exports = { prepare, clearance, classify };
+module.exports = { prepare, clearance, classify, precisionMode, uncertaintyMeters };

@@ -37,18 +37,28 @@ export async function geofenceCases(t, { env, host, port, projectId }) {
   const age = async () => {
     const past = Timestamp.fromMillis(Date.now() - 300000);
     await state.update({ sampleAt: past, fixAt: past, pendingAt: past });
+    return past;
   };
   await t.test('client can supply a recent fix and a scoped stop only', async () => {
     const employee = env.authenticatedContext('driver').firestore();
     const ref = client.doc(employee, live.path);
-    const point = { companyId: 'a', shiftId: 'work', latitude: 23, longitude: 90, accuracy: 80,
+    const point = { companyId: 'a', shiftId: 'work', latitude: 23.000123, longitude: 90.000456, accuracy: 4.375,
+      permissionAccuracy: 'precise', coordinateDecimals: 6,
       updatedAt: client.serverTimestamp(), fixAt: client.Timestamp.now(), sharingId: 's1',
       expiresAt: client.Timestamp.fromMillis(Date.now() + 86400000) };
     for (const bad of [{ fixAt: client.Timestamp.fromMillis(0) }, { sharingId: 'bad/id' },
+      { permissionAccuracy: 'fake' }, { coordinateDecimals: 3 }, { coordinateDecimals: '6' },
+      { accuracy: -1 }, { latitude: 90.000001 },
       { fixAt: client.Timestamp.fromMillis(Date.now() + 120000) }, { shiftId: 'wrong' }]) {
       await assertFails(client.setDoc(ref, { ...point, ...bad }));
     }
+    const { permissionAccuracy, coordinateDecimals, fixAt, sharingId, ...legacy } = point;
+    await assertFails(client.setDoc(ref, { ...legacy, coordinateDecimals, fixAt, sharingId }));
     await assertSucceeds(client.setDoc(ref, point));
+    const stored = (await live.get()).data();
+    assert.equal(stored.coordinateDecimals, 6);
+    assert.deepEqual([stored.latitude, stored.longitude, stored.accuracy, stored.permissionAccuracy],
+      [23.000123, 90.000456, 4.375, 'precise']);
     await sync((await live.get()).updateTime);
     assert.equal((await get()).status, 'INSIDE');
     const stop = { sharingId: 's1', sharingStoppedAt: client.serverTimestamp() };
@@ -58,6 +68,11 @@ export async function geofenceCases(t, { env, host, port, projectId }) {
     await assertSucceeds(client.updateDoc(ref, stop));
     await sync((await live.get()).updateTime);
     assert.equal((await get()).status, 'NOT_TRACKING');
+    // A separate shift can still publish a legacy record with no permission or fix metadata.
+    await shift.update({ shiftId: 'legacy' });
+    await assertFails(client.setDoc(ref, { ...legacy, shiftId: 'legacy', coordinateDecimals, permissionAccuracy }));
+    await assertSucceeds(client.setDoc(ref, { ...legacy, shiftId: 'legacy', latitude: 23, longitude: 90, accuracy: 80 }));
+    await shift.update({ shiftId: 'work' });
   });
   await t.test('parallel and out-of-order deliveries create one incident, uncertainty suspends, return resolves once', async () => {
     const pending = await send(24, {}, 3);
@@ -138,6 +153,32 @@ export async function geofenceCases(t, { env, host, port, projectId }) {
     const next = await live.update({ accuracy: 80, updatedAt: FieldValue.serverTimestamp(), fixAt: Timestamp.now() });
     await reconcile(db, 'a', 'driver', next.writeTime, missed.writeTime);
     assert.equal((await get()).status, 'PENDING_EXIT');
+  });
+  await t.test('mixed grids restart exit confirmation and reuse an open incident until reliable return', async () => {
+    await zone.update({ radiusMeters: 50 });
+    const precise = { permissionAccuracy: 'precise', coordinateDecimals: 6, accuracy: 5 };
+    const count = (await incidents.get()).size;
+    assert.equal((await send(24)).status, 'PENDING_EXIT');
+    await age();
+    const changed = await send(23.0009, precise);
+    assert.equal(changed.precisionMode, 'precise6');
+    assert.equal(changed.status, 'PENDING_EXIT');
+    assert.equal(changed.incidentId, null);
+    assert.equal((await incidents.get()).size, count);
+    const firstPreciseAt = await age();
+    const confirmed = await send(23.0009, precise);
+    assert.equal(confirmed.status, 'OUTSIDE');
+    assert.ok(confirmed.firstOutsideAt.isEqual(firstPreciseAt));
+    const ref = incidents.doc(confirmed.incidentId);
+    assert.equal((await send(23.00045, precise)).status, 'UNKNOWN');
+    assert.equal((await send(23, { ...precise, permissionAccuracy: 'approximate' })).status, 'UNKNOWN');
+    assert.equal((await ref.get()).get('resolution'), null);
+    assert.equal((await send(23.0009, precise)).status, 'PENDING_EXIT');
+    await age();
+    assert.equal((await send(23.0009, precise)).incidentId, confirmed.incidentId);
+    assert.equal((await incidents.get()).size, count + 1);
+    assert.equal((await send(23, precise)).status, 'INSIDE');
+    assert.equal((await ref.get()).get('resolution'), 'RETURNED');
   });
   await t.test('checkout, deactivation and company change never manufacture a return', async () => {
     for (const [reason, end] of [

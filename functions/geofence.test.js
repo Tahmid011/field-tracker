@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { GeoPoint } = require('firebase-admin/firestore');
-const { prepare, clearance, classify } = require('./geofenceGeometry');
+const { prepare, clearance, classify, uncertaintyMeters } = require('./geofenceGeometry');
 const { sampleDecision, effectiveStatus } = require('./geofence');
 const gps = (latitude, longitude = 90, accuracy = 80) => ({ latitude, longitude, accuracy });
 const circle = prepare({ active: true, latitude: 23, longitude: 90, radiusMeters: 500 });
@@ -10,6 +10,78 @@ const box = polygon([[22.99, 89.99], [23.01, 89.99], [23.01, 90.01], [22.99, 90.
 const inside = gps(23), outside = gps(24);
 const sample = (previous, t, point = outside, patch = {}, now = t) => sampleDecision(previous, [circle],
   { ...point, fixAt: t, sampleAt: t, expiresAt: t + 86400000, ...patch }, now);
+const precise = (metersNorth, accuracy = 5) => ({
+  ...gps(Number((23 + metersNorth / 111195).toFixed(6)), 90, accuracy),
+  coordinateDecimals: 6, permissionAccuracy: 'precise',
+});
+
+for (const radiusMeters of [50, 100, 150, 250, 500]) {
+  test(radiusMeters + ' m circle requires strict clearance beyond the reported error, grid and drift', () => {
+    const zones = [prepare({ ...circle, active: true, radiusMeters })];
+    assert.equal(classify(zones, precise(0)), 'INSIDE');
+    assert.equal(classify(zones, precise(radiusMeters - 21)), 'INSIDE');
+    assert.equal(classify(zones, precise(radiusMeters - 20)), 'UNKNOWN');
+    assert.equal(classify(zones, precise(radiusMeters)), 'UNKNOWN');
+    assert.equal(classify(zones, precise(radiusMeters + 20)), 'UNKNOWN');
+    assert.equal(classify(zones, precise(radiusMeters + 21)), 'EXTERIOR');
+    assert.equal(classify(zones, precise(radiusMeters + 21, 7)), 'UNKNOWN');
+    assert.equal(classify(zones, precise(0, 200)), radiusMeters > 215.08 ? 'INSIDE' : 'UNKNOWN');
+    assert.equal(classify(zones, precise(0, 201)), 'UNKNOWN');
+  });
+}
+
+test('precision comes only from explicit metadata, including coordinates ending in zeros', () => {
+  const center = precise(0, 4.375);
+  assert.equal(center.latitude, 23);
+  assert.equal(uncertaintyMeters(center), 19.455);
+  assert.equal(uncertaintyMeters(gps(23.000123, 90.001456, 5)), 175);
+  assert.equal(uncertaintyMeters({ ...center, coordinateDecimals: undefined }), 175);
+  assert.equal(uncertaintyMeters(gps(23, 90, 200)), 295);
+  assert.equal(classify([{ ...circle, radiusMeters: 50 }], precise(0, 34.92)), 'UNKNOWN');
+  for (const patch of [{ permissionAccuracy: 'approximate' }, { permissionAccuracy: 'unknown' },
+    { permissionAccuracy: undefined }, { coordinateDecimals: '6' }, { coordinateDecimals: 5 },
+    ...[NaN, Infinity, null, -1, 0, 200.001].map(accuracy => ({ accuracy }))]) {
+    assert.equal(classify([circle], { ...precise(1000), ...patch }), 'UNKNOWN');
+  }
+});
+
+test('narrow polygon edges, corners and overlapping circles use the same uncertainty disk', () => {
+  const narrow = polygon([[22.999,89.9997],[23.001,89.9997],[23.001,90.0003],[22.999,90.0003]]);
+  assert.equal(classify([narrow], precise(0)), 'INSIDE');
+  assert.equal(classify([narrow], precise(0, 16)), 'UNKNOWN');
+  assert.equal(classify([narrow], inside), 'UNKNOWN');
+  for (const longitude of [90.0002, 90.0003, 90.0004]) {
+    assert.equal(classify([narrow], { ...precise(0), longitude }), 'UNKNOWN');
+  }
+  assert.equal(classify([narrow], { ...precise(121), longitude: 90.0004 }), 'UNKNOWN');
+  assert.equal(classify([narrow], { ...precise(130), longitude: 90.0005 }), 'EXTERIOR');
+  const small = { ...circle, radiusMeters: 50 };
+  assert.equal(classify([small, narrow], precise(50)), 'INSIDE');
+  assert.equal(classify([small, narrow], precise(120)), 'UNKNOWN');
+  assert.equal(classify([small, narrow], precise(140)), 'EXTERIOR');
+});
+
+test('migration, precision changes and uncertain fixes break the chain of outside evidence', () => {
+  const far = precise(550);
+  const old = sample(null, 0);
+  const pending = sample(null, 0, far);
+  const unversioned = { ...pending, precisionMode: undefined };
+  assert.equal(effectiveStatus({ ...unversioned, status: 'OUTSIDE' }, 1000), 'UNKNOWN');
+  for (const previous of [old, unversioned, sample(null, 0, { ...far, coordinateDecimals: undefined })]) {
+    assert.equal(sample(previous, 300000, far).status, 'PENDING_EXIT');
+  }
+  assert.equal(sample(pending, 300000).status, 'PENDING_EXIT');
+  assert.equal(sample(pending, 239999, far).status, 'PENDING_EXIT');
+  const confirmed = sample(pending, 240000, far);
+  assert.equal(confirmed.status, 'OUTSIDE');
+  assert.equal(sample(confirmed, 540000).status, 'PENDING_EXIT');
+  for (const point of [precise(490), precise(510), precise(550, 40), { ...far, permissionAccuracy: 'approximate' }]) {
+    const suspended = sample(confirmed, 540000, point);
+    assert.equal(suspended.status, 'UNKNOWN');
+    assert.equal(sample(suspended, 840000, far).status, 'PENDING_EXIT');
+  }
+  assert.equal(sample(confirmed, 540000, precise(470)).status, 'INSIDE');
+});
 
 test('circle clearance, polygon interior and exterior, and opposite winding', () => {
   assert.equal(clearance(circle, inside), 500);

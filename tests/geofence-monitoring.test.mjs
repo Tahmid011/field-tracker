@@ -20,7 +20,7 @@ const now = Date.now();
 const tsAt = n => ({ toMillis: () => n });
 const session = { companyId: 'a', shiftId: 'day', sharingId: 'one' };
 const person = uid => ({ uid, companyId: 'a', role: 'employee', active: true, employeeId: 'E-' + uid, displayName: 'Test ' + uid });
-const state = (uid, status = 'OUTSIDE') => ({ ...session, employeeUid: uid, status, sampleAt: tsAt(now),
+const state = (uid, status = 'OUTSIDE') => ({ ...session, employeeUid: uid, status, precisionMode: 'precise6', sampleAt: tsAt(now),
   confirmedAt: tsAt(now - 10000), validUntil: tsAt(now + 470000), incidentId: 'incident-' + uid });
 const point = uid => ({ ...session, employeeUid: uid, latitude: 23, longitude: 90,
   updatedAt: tsAt(now), expiresAt: tsAt(now + 86400000), accuracy: 80 });
@@ -57,7 +57,7 @@ for (const count of [300, 1000]) test(count + ' employees have exclusive counts,
 
 test('server status parity and earliest lease expiry without a new snapshot', () => {
   for (const status of statuses) for (const offset of [-1,0,469999,470000,480000]) {
-    const backend = effectiveStatus({ status, sampleAt: now, validUntil: now + 470000 }, now + offset);
+    const backend = effectiveStatus({ status, precisionMode: 'precise6', sampleAt: now, validUntil: now + 470000 }, now + offset);
     assert.equal(currentStatus(state('x',status), now + offset), backend);
   }
   const rows = roster([person('x')], [point('x')]);
@@ -84,6 +84,7 @@ test('missing, disconnected, stopped, invalid or different-session GPS cannot co
   assert.deepEqual(locatedEmployees(stopped.rows), []);
   assert.equal(assess(p, { ...s, companyId: 'b' }).counts.NOT_TRACKING, 1);
   assert.equal(assess(p, { ...s, employeeUid: 'other' }).counts.OUTSIDE, 0);
+  assert.equal(assess(p, { ...s, precisionMode: undefined }).counts.UNKNOWN, 1);
   const rows = roster([e, { ...person('other'), companyId: 'b' }], [p]);
   assert.equal(summarize(rows, new Map(), now).counts.NOT_TRACKING, 1);
   assert.equal(summarize(rows, undefined, now).counts.UNKNOWN, 1);
@@ -159,7 +160,8 @@ test('banners suppress login history, duplicate deliveries, cached snapshots, st
   f.snapshot([], true);
   f.snapshot(['new','old']);
   for (const [uid, patch] of [['stale',{ validUntil: tsAt(now) }], ['pending',{ status: 'PENDING_EXIT' }],
-    ['unsure',{ status: 'UNKNOWN' }], ['cross',{ companyId: 'b' }], ['wrong',{ incidentId: 'other' }]]) {
+    ['unsure',{ status: 'UNKNOWN' }], ['old-engine',{ precisionMode: undefined }],
+    ['cross',{ companyId: 'b' }], ['wrong',{ incidentId: 'other' }]]) {
     f.report(uid, patch);
     f.snapshot([uid]);
     await settle();
@@ -199,8 +201,11 @@ test('one scoped state subscription excludes forged records, clears cached visib
 });
 
 test('small circles and narrow diagonal parcels get non-blocking guidance', () => {
-  const { narrowZone } = load('zoneGeometry');
+  const { narrowZone, preciseZoneWarningRadius } = load('zoneGeometry');
+  assert.equal(preciseZoneWarningRadius, 215.08);
   assert.ok(narrowZone({ radiusMeters: 175 }));
+  assert.ok(narrowZone({ radiusMeters: 215 }));
+  assert.ok(!narrowZone({ radiusMeters: 250 }));
   assert.ok(!narrowZone({ radiusMeters: 500 }));
   const points = [[0,0],[1,1],[1,1.001],[0,0.001]].map(([latitude,longitude]) => ({ latitude, longitude }));
   assert.ok(narrowZone({ type: 'polygon', points }));

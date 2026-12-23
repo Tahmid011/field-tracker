@@ -91,15 +91,21 @@ async function checkReturnNotices(incidentId) {
   assert.equal((await state.get()).get('status'), 'OUTSIDE');
   assert.equal((await company.collection('geofenceIncidents').doc(incidentId).get()).get('resolution'), null);
   console.log('PASS authenticated return notice callables and independent geofence status');
+  await send(23.00045); // At the edge of the 50 m circle.
+  await status('UNKNOWN');
+  assert.equal(await call(admin, 'sendReturnReminder', { incidentId, sequence: 2 }), 'FAILED_PRECONDITION');
+  assert.equal((await state.get()).get('incidentId'), incidentId);
+  console.log('PASS boundary uncertainty suspends reminders without inventing a return');
 }
 const send = (latitude, sharingId = 'one') => live.set({
-  companyId: 'a', shiftId: 'today', sharingId, latitude, longitude: 90, accuracy: 80,
+  companyId: 'a', shiftId: 'today', sharingId, latitude, longitude: 90, accuracy: 5.25,
+  permissionAccuracy: 'precise', coordinateDecimals: 6,
   fixAt: Timestamp.now(), updatedAt: server(), expiresAt: Timestamp.fromMillis(Date.now() + 86400000),
 });
 try {
   await db.batch().set(user, { role: 'employee', active: true, companyId: 'a' })
     .set(attendance, session)
-    .set(zone, { active: true, latitude: 23, longitude: 90, radiusMeters: 800, updatedAt: server() })
+    .set(zone, { active: true, latitude: 23, longitude: 90, radiusMeters: 50, updatedAt: server() })
     .set(stats, { count: 1 }).set(signal, { active: true, updatedAt: server() })
     .set(link, { companyId: 'a', employeeUid: 'worker', zoneId: 'dock', assignedAt: server() }).commit();
   await send(23);
@@ -109,13 +115,14 @@ try {
   await db.batch().set(link, { companyId: 'a', employeeUid: 'worker', zoneId: 'dock', assignedAt: server() })
     .set(stats, { count: 1 }).set(signal, { active: true, updatedAt: server() }).commit();
   await status('UNKNOWN');
-  await send(24);
+  await send(23.0009);
   await status('PENDING_EXIT');
   // Move the synthetic evidence clock back five minutes, without faking trigger delivery.
   const past = Timestamp.fromMillis(Date.now() - 300000);
   await state.update({ pendingAt: past, sampleAt: past, fixAt: past });
-  await send(24);
+  await send(23.0009);
   const outside = await status('OUTSIDE');
+  assert.equal(outside.precisionMode, 'precise6');
   const incident = company.collection('geofenceIncidents').doc(outside.incidentId);
   await checkReturnNotices(outside.incidentId);
   await send(23);

@@ -6,9 +6,11 @@ export const maxZoneName = 80;
 export const maxRadius = 100_000;
 export const maxPoints = 100;
 
-// Editing hint only. Project onto each edge normal to catch thin, rotated lots.
+// Largest margin for an accepted six-decimal fix. Editing hint only.
+export const preciseZoneWarningRadius = 200 + 0.08 + 15;
+// Project onto each edge normal to catch thin, rotated lots.
 export function narrowZone(shape: ZoneShape) {
-  if (shape.type !== 'polygon') return shape.radiusMeters <= 250;
+  if (shape.type !== 'polygon') return shape.radiusMeters <= preciseZoneWarningRadius;
   const line = boundary(shape.points);
   const scale = Math.cos(line[0][1] * rad);
   const xy = line.map(([x, y]) => [x * scale * rad * earthRadius, y * rad * earthRadius]);
@@ -16,7 +18,7 @@ export function narrowZone(shape: ZoneShape) {
     const next = xy[(i + 1) % xy.length];
     const dx = next[0] - x, dy = next[1] - y;
     const projections = xy.map(([a, b]) => a * dy - b * dx);
-    return Math.max(...projections) - Math.min(...projections) <= 500 * Math.hypot(dx, dy);
+    return Math.max(...projections) - Math.min(...projections) <= 2 * preciseZoneWarningRadius * Math.hypot(dx, dy);
   });
 }
 

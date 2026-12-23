@@ -12,6 +12,7 @@ export const indicators = {
 export type Status = keyof typeof indicators;
 export type ZoneFilter = Status | 'All';
 export type State = {
+  precisionMode?: 'legacy' | 'unmarked' | 'precise6' | null;
   companyId: string; employeeUid: string; status: Status; shiftId?: string; sharingId?: string;
   sampleAt?: Timestamp; validUntil?: Timestamp; incidentId?: string | null;
   firstOutsideAt?: Timestamp; confirmedAt?: Timestamp; pendingAt?: Timestamp;
@@ -53,6 +54,7 @@ export function activePage(incidents: Incident[], page: number) {
 export function currentStatus(state: State | undefined, now: number): Status {
   if (!state || state.status === 'NOT_TRACKING') return 'NOT_TRACKING';
   if (state.status === 'UNASSIGNED') return 'UNASSIGNED';
+  if (!state.precisionMode || !['legacy', 'unmarked', 'precise6'].includes(state.precisionMode)) return 'UNKNOWN';
   const at = milliseconds(state.sampleAt);
   if (!(at <= now && now < milliseconds(state.validUntil) && now < at + 480000)) return 'UNKNOWN';
   if (state.status === 'OUTSIDE' && (!state.incidentId || !(milliseconds(state.confirmedAt) <= at))) return 'UNKNOWN';

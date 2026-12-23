@@ -1,5 +1,52 @@
 # FieldTrack geofencing
 
+## Phase 3A-2 · Dynamic GPS uncertainty
+
+The publisher includes `coordinateDecimals: 6` alongside `permissionAccuracy` in
+the existing live location write. Rules require the integer 6 and a valid
+permission label, sharing ID and fix time when the field is present. Existing
+clients can omit the new field. No backfill, new listener, polling or additional
+write is needed. Load matching rules and Functions before the updated client.
+Keep the Phase 3A-1 consent and five-minute tracking settings.
+
+The backend computes clearance from each assigned active boundary in meters.
+For a precise six-decimal fix the margin is **device accuracy + 0.08 m + 15 m**.
+The grid allowance rounds up half the diagonal of a 0.000001° cell at the
+equator (about 0.079 m). The existing 15 m drift allowance covers some
+short-term GPS movement and noise. This is a conservative decision heuristic,
+not a guaranteed error bound. The map circle still shows device accuracy alone.
+
+| Report | Margin | Result at the center of a 50 m circle |
+| --- | ---: | --- |
+| Precise, 6 decimals, 5 m accuracy | 20.08 m | INSIDE |
+| Precise, 6 decimals, 10 m accuracy | 25.08 m | INSIDE |
+| Precise, 6 decimals, 40 m accuracy | 55.08 m | UNKNOWN |
+| Legacy, 80 m stored accuracy | 175 m | UNKNOWN |
+
+The entire uncertainty disk must fit strictly inside one zone to confirm entry.
+It must clear every active zone to qualify for exit. Touching the boundary
+counts as uncertain. With 5 m accuracy a position 75 m from a 50 m circle's
+center qualifies for pending exit. A position 70 m away stays UNKNOWN.
+The editor warns for radii up to 215.08 m or estimated polygon widths up to
+430.16 m, based on the worst accepted precise reading. The warning is advisory.
+
+### Migration and alerts
+
+* The evaluation writes `precisionMode` on the existing state. Only `precise6`
+  uses the smaller allowance. Untagged three-decimal reports (`legacy`) and
+  Phase 3A-1 precise reports without a declared grid (`unmarked`) retain
+  `max(80, accuracy) + 80 + 15`. Trailing zeros and decimal digit counts
+  never select a model. Reports without session evidence remain ineligible.
+* Explicit approximate or unknown access, unsupported precision metadata,
+  missing, nonpositive or nonfinite accuracy and accuracy over 200 m yield
+  UNKNOWN during assigned monitoring. The raw GPS report can still be visible.
+* Older evaluated states without a mode are suspended until reevaluated on
+  a new fix. A changed mode breaks the exit sequence. Two fresh reliable
+  exterior samples of the same mode must satisfy both timestamp checks.
+  An existing incident stays open through uncertainty or reconfirmation.
+  Only an eligible OUTSIDE state enables alerts, notices or reminders.
+  A reliable interior can resolve the incident immediately.
+
 ## Phase 2D-4 history and manual reminders
 
 Open **Admin → Live Tracking → Zone Alerts → Return Notice History**.
@@ -298,12 +345,9 @@ An out-of-band Auth-only change has no Firestore membership trigger.
   and projected coordinates. Spans of 180° or more and fixes beyond ±85° latitude
   are ambiguous. A malformed active shape or missing target blocks an exterior
   determination. Inactive zones are ignored. No active links gives `UNASSIGNED`.
-* The uncertainty radius is `max(80, accuracy) + 80 + 15` meters. The 0.001°
-  grid can move the published point by about 79 m diagonally. Another 15 m
-  allows for drift and integer rounding. Accuracy over 200 m is unreliable.
-  Clearance must strictly exceed the margin. A 150 m circle cannot establish
-  a reliable interior at the current precision. The engine favors `UNKNOWN`
-  over a false exit, including at edges of overlapping zones.
+* The Phase 3A-2 uncertainty calculation above applies to circles and polygons.
+  A 150 m circle can establish a reliable interior with sufficiently accurate
+  precise fixes. Legacy reports still need at least 175 m of clearance.
 * An exterior fix starts `PENDING_EXIT`. A second consecutive reliable exterior
   fix confirms `OUTSIDE` only when both clocks advance by at least four minutes
   and less than eight. This accommodates normal five-minute jitter. An early

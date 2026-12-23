@@ -70,7 +70,7 @@ function fixture() {
   const { default: Component, ReminderAction } = load('screens/ReturnNoticeAction.tsx', imports);
   const now = Date.now();
   const scope = { companyId: 'a', employeeUid: 'employee', shiftId: 'day', sharingId: 'on' };
-  const state = { ...scope, incidentId: 'event', status: 'OUTSIDE', sampleAt: stamp(now),
+  const state = { ...scope, incidentId: 'event', status: 'OUTSIDE', precisionMode: 'precise6', sampleAt: stamp(now),
     firstOutsideAt: stamp(now - 300000), confirmedAt: stamp(now), validUntil: stamp(now + 480000) };
   const row = { employee: { uid: 'employee', companyId: 'a', active: true, role: 'employee' }, status: 'Live',
     point: { ...scope, updatedAt: stamp(now), expiresAt: stamp(now + 86400000) }, zone: { state, status: 'OUTSIDE' } };
@@ -207,7 +207,7 @@ test('only a confirmed, scoped, fresh live report with verified notice status en
   }
   row.zone.status = 'OUTSIDE';
   for (const [target, field, value] of [[feed,'records',undefined], [feed,'companyId','b'],
-    [row,'point',undefined], [row,'stopped',true], [row.employee,'active',false],
+    [row,'point',undefined], [row,'stopped',true], [row.employee,'active',false], [row.zone.state,'precisionMode',undefined],
     [row.zone.state,'incidentId',null], [row.zone.state,'validUntil',stamp(now)], [row.zone.state,'employeeUid','other']]) {
     const original = target[field];
     target[field] = value;
